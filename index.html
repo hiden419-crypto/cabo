@@ -278,7 +278,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
       var i = S.players.indexOf(P(id));
       return S.players[(i + 1) % S.players.length].id;
     }
-    function openSnap(card) { S.snap = { rank: card.r, open: true, tried: [] }; }
+    function openSnap(card) { S.snap = { rank: card.r, open: true, owner: null }; }
 
     function endGame(reason) {
       S.phase = 'end'; S.snap = null; S.turn = null;
@@ -438,19 +438,18 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
         case 'snap': {
           if (S.phase !== 'play') return err('いまは出せません');
           if (!S.snap || !S.snap.open) return err('いまは出せません（もう誰かが出したか、捨て場にカードがありません）');
-          if (S.snap.tried.indexOf(pid) >= 0) return err('このカードに対してはもう試しました');
+          if (S.snap.owner && S.snap.owner !== pid) return err('最初に出した' + nm(S.snap.owner) + 'しか出せません');
           t = { pid: String(a.pid), slot: a.slot | 0 };
           var owner = P(t.pid);
           c = cardAt(t);
           if (!owner || !c) return err('そこにカードはありません');
           if (t.pid !== pid && p.pendingGive) return err('先に渡すカードを選んでください');
-          S.snap.tried.push(pid);
           var whose = t.pid === pid ? '自分の' + slotName(t.slot) : owner.name + 'の' + slotName(t.slot);
           var rev = { pid: t.pid, slot: t.slot, card: c };
           if (c.r === S.snap.rank) {
             owner.slots[t.slot] = null;
             S.discard.push(c);
-            S.snap.open = false;
+            S.snap.owner = pid;
             if (t.pid !== pid && p.slots.some(Boolean)) p.pendingGive = { to: t.pid, slot: t.slot };
             log(p.name + 'が' + whose + 'から' + cardLabel(c) + 'を出しました！' +
               (t.pid !== pid && p.pendingGive ? '（' + owner.name + 'にカードを1枚渡します）' : ''), { reveal: rev, snapHit: true });
@@ -523,7 +522,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
         }) : null,
         pendingGive: me && me.pendingGive ? { to: me.pendingGive.to, slot: me.pendingGive.slot } : null,
         initialPeek: S.phase === 'peek' && me && !me.ready ? [2, 3].map(function (i) { return { slot: i, card: me.slots[i] }; }) : null,
-        snap: S.snap ? { open: S.snap.open, rank: S.snap.rank, tried: S.snap.tried.indexOf(pid) >= 0 } : null,
+        snap: S.snap ? { open: S.snap.open, rank: S.snap.rank, owner: S.snap.owner } : null,
         caboBy: S.caboBy,
         log: S.log.slice(-40),
         results: S.results
@@ -1000,7 +999,7 @@ function cardBack(extraClass){ return h('div', { class:'card back ' + (extraClas
 function validateMode(){
   var t = view.turn, m = ui.mode;
   if (view.phase !== 'play'){ ui.mode = null; return; }
-  if (m === 'snap' && !(view.snap && view.snap.open && !view.snap.tried)) ui.mode = null;
+  if (m === 'snap' && !(view.snap && view.snap.open && (!view.snap.owner || view.snap.owner === myId))) ui.mode = null;
   if (m === 'swapDrawn' && !(isMyTurn() && t.step === 'decide')) ui.mode = null;
   if (m === 'pick' && !(isMyTurn() && t.step === 'ability' && t.abilityStage === 'pick')) { ui.mode = null; ui.picks = []; }
   if ((m === 'swap11' || m === 'swap12') && !(isMyTurn() && t.step === 'ability' && t.abilityStage === 'swapChoice')) ui.mode = null;
@@ -1136,10 +1135,11 @@ function renderGame(){
   if (v.phase === 'play' && v.snap){
     var rl = v.snap.rank === 0 ? 'ジョーカー' : C.rankLabel(v.snap.rank) + (v.snap.rank === 1 || v.snap.rank > 10 ? '（' + v.snap.rank + '）' : '');
     var sb;
-    if (!v.snap.open) sb = h('button', { class:'snapbtn', disabled:true, text:'もう出されました' });
-    else if (v.snap.tried) sb = h('button', { class:'snapbtn', disabled:true, text:'このカードではもう試しました' });
+    var owned = v.snap.owner && v.snap.owner !== myId;
+    if (!v.snap.open) sb = h('button', { class:'snapbtn', disabled:true, text:'もう出せません' });
+    else if (owned) sb = h('button', { class:'snapbtn', disabled:true, text: nameOf(v.snap.owner) + 'が先に出しました（' + nameOf(v.snap.owner) + 'だけ続けて出せます）' });
     else if (ui.mode === 'snap') sb = h('button', { class:'snapbtn on', onclick: function(){ ui.mode = null; render(); }, text:'出すカードをタップ（やめる）' });
-    else sb = h('button', { class:'snapbtn', onclick: function(){ ui.mode = 'snap'; render(); }, text:'同じ数字を出す！［' + rl + '］' });
+    else sb = h('button', { class:'snapbtn', onclick: function(){ ui.mode = 'snap'; render(); }, text:(v.snap.owner === myId ? 'まだ続けて出す！［' : '同じ数字を出す！［') + rl + '］' });
     snapEl = h('div', { class:'snapbar' }, sb);
   }
 
@@ -1322,7 +1322,8 @@ function renderRules(){
       h('h3', { text:'同じ数字を出す' }),
       h('ul', null,
         h('li', { text:'捨て場にカードが出たら、同じ数字だと思う伏せカードを表にして出せます。自分のでも他の人のでもOK。' }),
-        h('li', { text:'出せるのは一番早く成功した1人だけ。次の人が捨てるか交換するまで受け付けます。' }),
+        h('li', { text:'最初に1枚出せた人だけが、そのあとも同じ数字を何枚でも続けて出せます（ほかの人は出せなくなります）。次の人が捨てるか交換するまで受け付けます。' }),
+        h('li', { text:'まだ誰も出せていなければ、何回でも挑戦できます。' }),
         h('li', { text:'他の人のカードで成功したら、自分のカードを1枚その人に押し付けられます。' }),
         h('li', { text:'違った場合：自分のカードなら表にして元に戻す（みんなに知られる）。他の人のカードなら自分が引き取ります。' })
       ),
