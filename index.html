@@ -81,7 +81,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 
 .card,.slot{width:var(--cw);aspect-ratio:5/7;border-radius:calc(var(--cw)*.1);position:relative}
 .slot.empty{border:2px dashed rgba(255,255,255,.18)}
-.card{background:var(--card);color:var(--cardInk);box-shadow:0 2px 0 rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;flex-direction:column;overflow:hidden;transition:transform .15s}
+.card{background:var(--card);color:var(--cardInk);box-shadow:0 2px 0 rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;flex-direction:column;transition:transform .15s}
 .card.red{color:var(--red)}
 .card .rk{font-family:Georgia,"Times New Roman",serif;font-weight:700;font-size:calc(var(--cw)*.42);line-height:1}
 .card .st{font-size:calc(var(--cw)*.32);line-height:1;margin-top:2px}
@@ -133,7 +133,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .log div{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.05)}
 .log div:last-child{color:var(--ink)}
 
-.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translateX(-50%);background:#111c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:90vw;text-align:center;transition:opacity .3s}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);background:#111c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:90vw;text-align:center;transition:opacity .3s}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:40;display:flex;align-items:center;justify-content:center;padding:16px}
 .sheet{background:#123d2b;border:1px solid var(--line);border-radius:18px;padding:18px;max-width:520px;width:100%;max-height:88vh;overflow:auto}
 .sheet h2{margin:0 0 12px;font-family:Georgia,serif;color:var(--gold)}
@@ -146,6 +146,16 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .res .head{display:flex;align-items:center;gap:6px;font-weight:700}
 .res .tot{margin-left:auto;font-size:22px;font-family:Georgia,serif;color:var(--gold)}
 .res .cards{display:flex;gap:4px;flex-wrap:wrap;--cw:34px}
+.card .mark{position:absolute;left:50%;bottom:8%;transform:translateX(-50%);z-index:3;font-size:max(9px,calc(var(--cw)*.16));font-weight:800;white-space:nowrap;padding:1px 5px;border-radius:99px;background:#7cc4ff;color:#06233a;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.card.peeking{outline:3px dashed #7cc4ff;outline-offset:2px;animation:peekpulse 1.1s ease-in-out infinite}
+@keyframes peekpulse{0%,100%{box-shadow:0 0 0 0 rgba(124,196,255,.0)}50%{box-shadow:0 0 14px 4px rgba(124,196,255,.8)}}
+.card.linked,.slot.linked{outline:3px solid #c77dff;outline-offset:2px;box-shadow:0 0 16px 4px rgba(199,125,255,.75)}
+.lbadge{position:absolute;top:-2px;right:-2px;transform:translate(35%,-35%);z-index:4;min-width:22px;height:22px;border-radius:11px;background:#c77dff;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;padding:0 5px;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.slot{position:relative}
+#links{position:absolute;left:0;top:0;pointer-events:none;z-index:30;overflow:visible}
+.peekcap{font-size:10px;color:#7cc4ff;font-weight:700}
+.menu-list{display:flex;flex-direction:column;gap:10px}
+.menu-list .note{margin:-4px 0 4px}
 </style>
 </head>
 <body>
@@ -256,6 +266,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
       S.players.forEach(function (p) {
         p.slots = [S.deck.pop(), S.deck.pop(), S.deck.pop(), S.deck.pop()];
         p.ready = false; p.peek = null; p.pendingGive = null;
+        p.initSeen = [p.slots[2].id, p.slots[3].id];
       });
       S.turn = null; S.caboBy = null; S.snap = null; S.results = null;
       S.phase = 'peek'; S.round++;
@@ -277,6 +288,46 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
     function nextSeat(id) {
       var i = S.players.indexOf(P(id));
       return S.players[(i + 1) % S.players.length].id;
+    }
+    function maybeStartPlay() {
+      if (S.phase !== 'peek' || !S.players.every(function (q) { return q.ready; })) return;
+      S.phase = 'play';
+      var first = S.players[Math.floor(rng() * S.players.length)].id;
+      S.turn = { pid: first, step: 'draw', drawn: null, ability: null };
+      log('全員準備OK！ 最初は' + nm(first) + 'の番です', { turnStart: first });
+    }
+    function toLobby(reason) {
+      S.phase = 'lobby';
+      S.players = S.players.filter(function (p) { return p.connected || p.id === S.hostId; });
+      S.players.forEach(function (p) { p.slots = []; p.ready = false; p.peek = null; p.pendingGive = null; p.initSeen = []; });
+      S.deck = []; S.discard = []; S.turn = null; S.caboBy = null; S.snap = null; S.results = null;
+      log(reason || 'ロビーに戻りました');
+    }
+    function removePlayer(id) {
+      var p = P(id); if (!p || id === S.hostId) return;
+      if (S.phase === 'lobby') { S.players.splice(S.players.indexOf(p), 1); log(p.name + 'が退出しました'); return; }
+      p.slots.forEach(function (c) { if (c) S.deck.unshift(c); });
+      var wasTurn = S.turn && S.turn.pid === id;
+      if (wasTurn && S.turn.drawn) { S.discard.push(S.turn.drawn); S.turn.drawn = null; }
+      var next = wasTurn ? nextSeat(id) : null;
+      S.players.forEach(function (q) {
+        if (q.pendingGive && q.pendingGive.to === id) q.pendingGive = null;
+      });
+      if (S.snap && S.snap.owner === id) S.snap.owner = null;
+      if (S.turn && !wasTurn && S.turn.ability && S.turn.ability.looked.some(function (x) { return x.pid === id; })) {
+        var cp = P(S.turn.pid); if (cp) cp.peek = null;
+        S.turn.ability = null; S.turn.step = 'end';
+      }
+      S.players.splice(S.players.indexOf(p), 1);
+      log(p.name + 'が部屋を抜けました（カードは山札の下に戻しました）');
+      if (S.players.length < MINP) { toLobby('人数が足りなくなったので、ロビーに戻りました'); return; }
+      if (S.phase === 'play' && S.caboBy === id) { endGame('Caboを宣言した' + p.name + 'が抜けたため'); return; }
+      if (S.phase === 'peek') { maybeStartPlay(); return; }
+      if (wasTurn && S.phase === 'play') {
+        if (S.caboBy && next === S.caboBy) { endGame(); return; }
+        S.turn = { pid: next, step: 'draw', drawn: null, ability: null };
+        log(nm(next) + 'の番です', { turnStart: next });
+      }
     }
     function openSnap(card) { S.snap = { rank: card.r, open: true, owner: null }; }
 
@@ -325,12 +376,8 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
         case 'ready':
           if (S.phase !== 'peek') return err('いまはその操作はできません');
           p.ready = true;
-          if (S.players.every(function (q) { return q.ready; })) {
-            S.phase = 'play';
-            var first = S.players[Math.floor(rng() * S.players.length)].id;
-            S.turn = { pid: first, step: 'draw', drawn: null, ability: null };
-            log('全員準備OK！ 最初は' + nm(first) + 'の番です', { turnStart: first });
-          }
+          log(p.name + 'が手前の2枚を確認しました');
+          maybeStartPlay();
           return ok();
 
         case 'draw':
@@ -412,7 +459,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           }
           P(A.pid).slots[A.slot] = cb; P(B.pid).slots[B.slot] = ca;
           p.peek = null; S.turn.ability = null; S.turn.step = 'end';
-          log(p.name + 'が' + where(A) + 'と' + where(B) + 'を交換しました', { highlight: [A, B] });
+          log(p.name + 'が' + where(A) + 'と' + where(B) + 'を交換しました', { swap: [A, B] });
           return ok();
         }
 
@@ -459,7 +506,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
             } else {
               owner.slots[t.slot] = null;
               var dest = placeCard(p, c);
-              log(p.name + 'が' + whose + 'を出そうとしましたが、' + cardLabel(c) + 'でした。' + p.name + 'が引き取ります', { reveal: rev, snapMiss: true, highlight: [{ pid: pid, slot: dest }] });
+              log(p.name + 'が' + whose + 'を出そうとしましたが、' + cardLabel(c) + 'でした。' + p.name + 'が引き取ります', { reveal: rev, snapMiss: true, move: { from: { pid: t.pid, slot: t.slot }, to: { pid: pid, slot: dest } } });
             }
           }
           return ok();
@@ -475,9 +522,20 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           p.slots[t.slot] = null;
           var d2 = target ? placeCard(target, c, pg.slot) : null;
           p.pendingGive = null;
-          if (target) log(p.name + 'が自分の' + slotName(t.slot) + 'のカードを' + target.name + 'に渡しました', { highlight: [{ pid: target.id, slot: d2 }] });
+          if (target) log(p.name + 'が自分の' + slotName(t.slot) + 'のカードを' + target.name + 'の' + slotName(d2) + 'に渡しました', { move: { from: { pid: pid, slot: t.slot }, to: { pid: target.id, slot: d2 } } });
           return ok();
         }
+
+        case 'restart':
+          if (pid !== S.hostId) return err('ホストだけができます');
+          if (S.phase === 'lobby') return err('まだ始まっていません');
+          log('ホストがゲームをやり直しました');
+          return start();
+
+        case 'toLobby':
+          if (pid !== S.hostId) return err('ホストだけができます');
+          toLobby('ホストがロビーに戻しました');
+          return ok();
 
         case 'skipTurn':
           if (pid !== S.hostId) return err('ホストだけができます');
@@ -503,7 +561,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
         players: S.players.map(function (p) {
           return {
             id: p.id, name: p.name, connected: p.connected, ready: p.ready,
-            slots: p.slots.map(function (c) { return c ? 1 : 0; }),
+            slots: p.slots.map(function (c) { return c ? ((p.initSeen || []).indexOf(c.id) >= 0 ? 2 : 1) : 0; }),
             pendingGive: !!p.pendingGive
           };
         }),
@@ -530,7 +588,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
     }
 
     return {
-      addPlayer: addPlayer, setConnected: setConnected, dispatch: dispatch, viewFor: viewFor,
+      addPlayer: addPlayer, setConnected: setConnected, removePlayer: removePlayer, dispatch: dispatch, viewFor: viewFor,
       serialize: function () { return JSON.parse(JSON.stringify(S)); },
       state: function () { return S; },
       players: function () { return S.players; }
@@ -665,7 +723,7 @@ var conns = {};         // ホスト: pid -> conn
 var hostConn = null;    // ゲスト
 var reconnectTimer = null, connectTimeout = null;
 var view = null;
-var ui = { mode: null, picks: [], lastSeq: 0, flashes: {}, glows: {}, logOpen: false, rulesOpen: false, resultsClosed: false, lastTurnPid: null, status: '' };
+var ui = { mode: null, picks: [], lastSeq: 0, flashes: {}, glows: {}, links: [], menuOpen: false, logOpen: false, rulesOpen: false, resultsClosed: false, lastTurnPid: null, status: '' };
 
 // ---------- ホスト ----------
 function saveHost(){
@@ -723,6 +781,11 @@ function onHostData(conn, d){
     conns[pid] = conn; conn._pid = pid;
     game.setConnected(pid, true);
     broadcast();
+  } else if (d.t === 'leave' && conn._pid){
+    var lp = conn._pid;
+    delete conns[lp]; conn._pid = null;
+    game.removePlayer(lp);
+    broadcast();
   } else if (d.t === 'act' && conn._pid){
     var res = game.dispatch(conn._pid, d.a);
     if (!res.ok) conn.send({ t:'err', msg: res.error });
@@ -767,11 +830,14 @@ function startGuest(code){
 function connectToHost(){
   if (!peer || peer.destroyed) return;
   if (hostConn && hostConn.open) return;
-  try{ if (hostConn) hostConn.close(); }catch(e){}
+  var oldConn = hostConn; hostConn = null;
+  try{ if (oldConn) oldConn.close(); }catch(e){}
   var conn = peer.connect(PREFIX + roomCode, { reliable: true });
   hostConn = conn;
   clearTimeout(connectTimeout);
-  connectTimeout = setTimeout(function(){ if (hostConn === conn && !conn.open){ scheduleReconnect(500); } }, 9000);
+  var slowTimer = setTimeout(function(){ if (hostConn === conn && !conn.open) setStatus('つながるまで時間がかかっています…（最大30秒ほど）'); }, 8000);
+  connectTimeout = setTimeout(function(){ if (hostConn === conn && !conn.open){ setStatus('つながりません。再試行しています…（同じWi‑Fiにつなぐとつながりやすくなります）'); scheduleReconnect(500); } }, 25000);
+  conn.on('open', function(){ clearTimeout(slowTimer); });
   conn.on('open', function(){
     clearTimeout(connectTimeout);
     setStatus('');
@@ -780,6 +846,7 @@ function connectToHost(){
   conn.on('data', function(d){
     if (hostConn !== conn || !d) return;
     if (d.t === 'view') onView(d.v);
+    else if (d.t === 'closed'){ leave('ホストが部屋を解散しました'); }
     else if (d.t === 'err'){
       toast(d.msg);
       if (d.fatal){ leave(d.msg); }
@@ -799,10 +866,24 @@ function scheduleReconnect(ms){
 function leave(msg){
   try{ if (peer) peer.destroy(); }catch(e){}
   peer = null; hostConn = null; role = null; game = null; view = null; conns = {};
+  ui.menuOpen = false; ui.links = []; ui.lastSeq = 0; ui.flashes = {}; ui.glows = {};
   clearTimeout(reconnectTimer); reconnectTimer = null;
   history.replaceState(null, '', location.pathname + (LOCAL ? '?local=1' : ''));
   ui.status = msg || '';
   render();
+}
+
+function disband(){
+  if (role !== 'host') return;
+  Object.keys(conns).forEach(function(pid){ try{ conns[pid].send({ t:'closed' }); }catch(e){} });
+  store.del('cabo_host');
+  ui.menuOpen = false;
+  setTimeout(function(){ leave('部屋を解散しました'); }, 400);
+}
+function guestLeave(){
+  ui.menuOpen = false;
+  try{ if (hostConn && hostConn.open) hostConn.send({ t:'leave' }); }catch(e){}
+  setTimeout(function(){ leave('部屋を抜けました'); }, 300);
 }
 
 // ---------- 操作の送信 ----------
@@ -834,6 +915,8 @@ function onView(v){
     if (prev){ // 初回受信時は昔のログでアニメしない
       if (e.reveal){ ui.flashes[key(e.reveal.pid, e.reveal.slot)] = { card: e.reveal.card, until: now + 3500 }; }
       if (e.discard){ ui.glows['discard'] = now + 1800; }
+      if (e.swap){ ui.links.push({ a: e.swap[0], b: e.swap[1], kind: 'swap', until: now + 6000 }); toast(e.text, 3500); }
+      if (e.move){ ui.links.push({ a: e.move.from, b: e.move.to, kind: 'move', until: now + 6000 }); if (!e.snapMiss) toast(e.text, 3500); }
       if (e.highlight){ e.highlight.forEach(function(t){ ui.glows[key(t.pid, t.slot)] = now + 2600; }); }
       if (e.cabo || e.snapHit || e.snapMiss || e.end) toast(e.text, 3200);
     }
@@ -856,6 +939,8 @@ function scheduleExpiry(){
   var now = Date.now(), next = Infinity;
   Object.keys(ui.flashes).forEach(function(k){ if (ui.flashes[k].until <= now) delete ui.flashes[k]; else next = Math.min(next, ui.flashes[k].until); });
   Object.keys(ui.glows).forEach(function(k){ if (ui.glows[k] <= now) delete ui.glows[k]; else next = Math.min(next, ui.glows[k]); });
+  ui.links = ui.links.filter(function(l){ return l.until > now; });
+  ui.links.forEach(function(l){ next = Math.min(next, l.until); });
   if (next < Infinity) expiryTimer = setTimeout(function(){ scheduleExpiry(); render(); }, next - now + 30);
 }
 
@@ -867,8 +952,41 @@ function render(){
   else if (view.phase === 'lobby') app.appendChild(renderLobby());
   else app.appendChild(renderGame());
   if (ui.rulesOpen) app.appendChild(renderRules());
+  if (ui.menuOpen && role && view) app.appendChild(renderMenu());
   window.scrollTo(0, y);
+  drawLinks();
 }
+// 交換・移動したカードを線で結ぶ（全員の画面に出る）
+function drawLinks(){
+  var old = document.getElementById('links'); if (old) old.remove();
+  if (!view || !ui.links.length || view.phase === 'lobby') return;
+  var NS = 'http://www.w3.org/2000/svg';
+  var W = document.documentElement.scrollWidth, H = document.documentElement.scrollHeight;
+  var svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('id', 'links'); svg.setAttribute('width', W); svg.setAttribute('height', H);
+  svg.innerHTML = '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c77dff"/></marker></defs>';
+  ui.links.forEach(function(l){
+    var ea = document.querySelector('[data-k="' + key(l.a.pid, l.a.slot) + '"]');
+    var eb = document.querySelector('[data-k="' + key(l.b.pid, l.b.slot) + '"]');
+    if (!ea || !eb) return;
+    var ra = ea.getBoundingClientRect(), rb = eb.getBoundingClientRect();
+    var x1 = ra.left + ra.width/2 + scrollX, y1 = ra.top + ra.height/2 + scrollY;
+    var x2 = rb.left + rb.width/2 + scrollX, y2 = rb.top + rb.height/2 + scrollY;
+    // 端点をカードの縁まで短くする
+    var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
+    var ca = Math.min(ra.width, ra.height) * 0.45, cb = Math.min(rb.width, rb.height) * 0.45;
+    var line = document.createElementNS(NS, 'line');
+    line.setAttribute('x1', x1 + dx/len*ca); line.setAttribute('y1', y1 + dy/len*ca);
+    line.setAttribute('x2', x2 - dx/len*cb); line.setAttribute('y2', y2 - dy/len*cb);
+    line.setAttribute('stroke', '#c77dff'); line.setAttribute('stroke-width', '4'); line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-dasharray', '8 6');
+    line.setAttribute('marker-end', 'url(#arr)');
+    if (l.kind === 'swap') line.setAttribute('marker-start', 'url(#arr)');
+    svg.appendChild(line);
+  });
+  document.body.appendChild(svg);
+}
+window.addEventListener('resize', function(){ drawLinks(); });
 
 // ---------- ホーム画面 ----------
 function renderHome(){
@@ -967,7 +1085,9 @@ function renderLobby(){
     h('div', { id:'status', class:'status', text: ui.status }),
     h('div', { class:'row' },
       h('button', { class:'btn', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルール' }),
-      h('button', { class:'btn', onclick: function(){ if (confirm('部屋から抜けますか？')) leave(''); }, text:'退出' })
+      role === 'host'
+        ? h('button', { class:'btn', onclick: function(){ if (confirm('部屋を解散しますか？ 参加者全員が退出します。')) disband(); }, text:'部屋を解散' })
+        : h('button', { class:'btn', onclick: function(){ if (confirm('部屋から抜けますか？')) guestLeave(); }, text:'退出' })
     )
   );
 }
@@ -1063,10 +1183,16 @@ function renderSlot(p, i){
     if (face) cls.push('peeked');
   }
   if (!face && flash){ face = flash.card; cls.push('revealed'); }
+  var markText = null;
+  if (view.phase === 'peek' && (i === 2 || i === 3) && has){
+    if (!p.ready && p.id !== myId){ cls.push('peeking'); markText = '👁'; }
+    else if (p.ready) markText = '見た';
+  } else if (has === 2 && !face) markText = '見た';
   var target = canTarget(p.id, i);
   if (target) cls.push('target');
   if (ui.picks.some(function(x){ return x.pid === p.id && x.slot === i; })) cls.push('picked');
   var el = face ? cardFace(face, cls.join(' ')) : cardBack(cls.join(' '));
+  if (markText) el.appendChild(h('span', { class:'mark', text: markText }));
   if (target) el.addEventListener('click', function(){ onCardTap(p.id, i); });
   return el;
 }
@@ -1074,7 +1200,19 @@ function renderGrid(p){
   var n = Math.max(4, p.slots.length);
   if (n % 2) n++;
   var cells = [];
-  for (var i = 0; i < n; i++) cells.push(i < p.slots.length ? renderSlot(p, i) : renderEmptyPad(p, i));
+  for (var i = 0; i < n; i++){
+    var el = i < p.slots.length ? renderSlot(p, i) : renderEmptyPad(p, i);
+    var k = key(p.id, i);
+    el.setAttribute('data-k', k);
+    ui.links.forEach(function(l, li){
+      var end = (key(l.a.pid, l.a.slot) === k) ? 'a' : (key(l.b.pid, l.b.slot) === k) ? 'b' : null;
+      if (!end) return;
+      el.classList.add('linked'); el.style.visibility = '';
+      var label = l.kind === 'swap' ? '⇄' : (end === 'a' ? '出' : '入');
+      el.appendChild(h('span', { class:'lbadge', text: label }));
+    });
+    cells.push(el);
+  }
   return h('div', { class:'grid' }, cells);
 }
 function renderEmptyPad(p, i){
@@ -1102,7 +1240,8 @@ function renderGame(){
     h('span', { class:'brand', text:'Cabo' }),
     h('span', { class:'chip', text:'部屋 ' + roomCode }),
     h('span', { class:'chip', text:'第' + v.round + 'ラウンド' }),
-    h('span', { class:'chip link', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルール' })
+    h('span', { class:'chip link', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルール' }),
+    h('span', { class:'chip link', onclick: function(){ ui.menuOpen = true; render(); }, text:'メニュー' })
   );
 
   var banners = [];
@@ -1113,7 +1252,8 @@ function renderGame(){
     others.map(function(p){
       return h('div', { class:'opp' + (t && t.pid === p.id ? ' turn' : '') },
         h('div', { class:'pname' }, h('span', { class:'n', text: p.name }), playerBadges(p)),
-        renderGrid(p)
+        renderGrid(p),
+        v.phase === 'peek' ? h('div', { class:'peekcap', text: p.ready ? '手前2枚を確認済み' : '手前2枚を確認中…' }) : null
       );
     })
   );
@@ -1294,6 +1434,33 @@ function renderResults(){
   );
 }
 
+function renderMenu(){
+  var isHost = role === 'host';
+  function close(){ ui.menuOpen = false; render(); }
+  var items = [];
+  if (isHost){
+    if (view.phase !== 'lobby'){
+      items.push(h('button', { class:'btn wide', onclick: function(){ if (confirm('今のゲームをやめて、全員にカードを配り直しますか？')){ ui.menuOpen = false; act({ type:'restart' }); } }, text:'ゲームをやり直す（配り直し）' }));
+      items.push(h('p', { class:'note', text:'同じメンバーで、最初から配り直します。' }));
+      items.push(h('button', { class:'btn wide', onclick: function(){ if (confirm('今のゲームをやめて、ロビー（参加者を待つ画面）に戻りますか？')){ ui.menuOpen = false; act({ type:'toLobby' }); } }, text:'ロビーに戻る' }));
+      items.push(h('p', { class:'note', text:'メンバーを入れ替えたいときに。新しい人はロビーで参加できます。' }));
+    }
+    items.push(h('button', { class:'btn danger wide', onclick: function(){ if (confirm('部屋を解散しますか？ 参加者全員が退出します。')) disband(); }, text:'部屋を解散する' }));
+  } else {
+    items.push(h('button', { class:'btn danger wide', onclick: function(){
+      if (confirm('部屋を抜けますか？' + (view.phase === 'play' || view.phase === 'peek' ? ' あなたのカードは山札に戻され、ゲームはほかの人で続きます。' : ''))) guestLeave();
+    }, text:'部屋を抜ける' }));
+  }
+  return h('div', { class:'overlay', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
+    h('div', { class:'sheet' },
+      h('h2', { text:'メニュー' }),
+      h('div', { class:'menu-list' }, items,
+        h('button', { class:'btn wide', onclick: function(){ ui.menuOpen = false; ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
+        h('button', { class:'btn wide', onclick: close, text:'閉じる' }))
+    )
+  );
+}
+
 function renderRules(){
   return h('div', { class:'overlay', onclick: function(e){ if (e.target === e.currentTarget){ ui.rulesOpen = false; render(); } } },
     h('div', { class:'sheet' },
@@ -1349,7 +1516,7 @@ window.addEventListener('beforeunload', function(e){
 });
 
 // テスト用フック
-window.__cabo = { act: act, get view(){ return view; }, get ui(){ return ui; }, render: render, myId: function(){ return myId; } };
+window.__cabo = { act: act, get view(){ return view; }, get ui(){ return ui; }, render: render, myId: function(){ return myId; }, get game(){ return LOCAL ? game : null; }, broadcast: function(){ if (LOCAL) broadcast(); } };
 
 render();
 window.addEventListener('load', function(){ if (role && view && view.phase === 'lobby') render(); });
