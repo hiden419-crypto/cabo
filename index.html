@@ -146,6 +146,17 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .res .head{display:flex;align-items:center;gap:6px;font-weight:700}
 .res .tot{margin-left:auto;font-size:22px;font-family:Georgia,serif;color:var(--gold)}
 .res .cards{display:flex;gap:4px;flex-wrap:wrap;--cw:34px}
+.fly{position:fixed;z-index:60;pointer-events:none;transform-origin:0 0;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45))}
+.fly .card{width:100%}
+.cabo-frame{position:fixed;inset:0;pointer-events:none;z-index:35;box-shadow:inset 0 0 0 5px #f2c14e,inset 0 0 40px 8px rgba(242,193,78,.55);animation:framepulse 1.6s ease-in-out infinite}
+@keyframes framepulse{0%,100%{opacity:.75}50%{opacity:1}}
+.cabo-flash{position:fixed;inset:0;z-index:55;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  background:radial-gradient(circle at 50% 45%,rgba(255,215,106,.92) 0%,rgba(233,169,30,.85) 45%,rgba(120,70,0,.75) 100%);animation:cabopop 3s ease-out forwards}
+.cabo-big{font-family:Georgia,serif;font-size:min(26vw,140px);font-weight:900;color:#fff;text-shadow:0 6px 0 #a0311a,0 12px 30px rgba(0,0,0,.4);letter-spacing:.04em;animation:caboscale .6s cubic-bezier(.2,1.6,.4,1)}
+.cabo-sub{font-size:22px;font-weight:900;color:#2b1d00}
+.cabo-sub2{font-size:15px;font-weight:700;color:#3a2600}
+@keyframes cabopop{0%{opacity:0}8%{opacity:1}75%{opacity:1}100%{opacity:0}}
+@keyframes caboscale{0%{transform:scale(.3) rotate(-8deg)}100%{transform:scale(1) rotate(0)}}
 .card .mark{position:absolute;left:50%;bottom:8%;transform:translateX(-50%);z-index:3;font-size:max(9px,calc(var(--cw)*.16));font-weight:800;white-space:nowrap;padding:1px 5px;border-radius:99px;background:#7cc4ff;color:#06233a;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .card.peeking{outline:3px dashed #7cc4ff;outline-offset:2px;animation:peekpulse 1.1s ease-in-out infinite}
 @keyframes peekpulse{0%,100%{box-shadow:0 0 0 0 rgba(124,196,255,.0)}50%{box-shadow:0 0 14px 4px rgba(124,196,255,.8)}}
@@ -391,7 +402,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           c = drawCard();
           if (!c) { endGame('山札も捨て場もなくなりました'); return ok(); }
           S.turn.drawn = c; S.turn.step = 'decide';
-          log(p.name + 'が山札から1枚引きました');
+          log(p.name + 'が山札から1枚引きました', { drew: pid });
           return ok();
 
         case 'discardDrawn':
@@ -401,10 +412,10 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           if (c.r >= 7) {
             S.turn.step = 'ability';
             S.turn.ability = { rank: c.r, stage: 'pick', looked: [] };
-            log(p.name + 'が' + cardLabel(c) + 'を捨てて、能力を使います（' + ABILITY_TEXT[c.r] + '）', { discard: true });
+            log(p.name + 'が' + cardLabel(c) + 'を捨てて、能力を使います（' + ABILITY_TEXT[c.r] + '）', { discard: true, fromDrawn: c });
           } else {
             S.turn.step = 'end';
-            log(p.name + 'が' + cardLabel(c) + 'を捨てました', { discard: true });
+            log(p.name + 'が' + cardLabel(c) + 'を捨てました', { discard: true, fromDrawn: c });
           }
           return ok();
 
@@ -416,7 +427,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           p.slots[t.slot] = S.turn.drawn; S.turn.drawn = null;
           S.discard.push(old); openSnap(old);
           S.turn.step = 'end';
-          log(p.name + 'が引いたカードを自分の' + slotName(t.slot) + 'と交換し、' + cardLabel(old) + 'を捨てました', { discard: true, drawSwap: t });
+          log(p.name + 'が引いたカードを自分の' + slotName(t.slot) + 'と交換し、' + cardLabel(old) + 'を捨てました', { discard: true, drawSwap: t, card: old });
           return ok();
 
         case 'abilityLook': {
@@ -457,7 +468,15 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           var ab2 = S.turn.ability;
           if (ab2.stage !== 'swapChoice') return err('いまは交換できません');
           var A, B;
-          if (ab2.rank === 13) { A = ab2.looked[0]; B = ab2.looked[1]; }
+          if (a.targets) {
+            // 見たカード以外でもOK：他の人のカード1枚と自分のカード1枚を自由に選ぶ
+            var tt = a.targets.map(function (x) { return { pid: String(x.pid), slot: x.slot | 0 }; });
+            var mineT = tt.filter(function (x) { return x.pid === pid; }), otherT = tt.filter(function (x) { return x.pid !== pid; });
+            if (tt.length !== 2 || mineT.length !== 1 || otherT.length !== 1) return err('他の人のカードと自分のカードを1枚ずつ選んでください');
+            A = otherT[0]; B = mineT[0];
+            if (!cardAt(B)) return err('自分のカードを選んでください');
+            if (!cardAt(A) && !emptyTarget(A, pid)) return err('そこにカードはありません');
+          } else if (ab2.rank === 13) { A = ab2.looked[0]; B = ab2.looked[1]; }
           else {
             if (!a.target) return err('交換するカードを選んでください');
             B = { pid: String(a.target.pid), slot: a.target.slot | 0 };
@@ -471,10 +490,6 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
           if (ca && !cb && emptyTarget(B, pid)) push = { from: A, to: B, card: ca };
           else if (!ca && cb && emptyTarget(A, pid)) push = { from: B, to: A, card: cb };
           if (!push && (!ca || !cb)) return err('カードが動いたため交換できません');
-          if (p.peek) {
-            var still = p.peek.every(function (x) { var cc = cardAt(x); return cc && cc.id === x.card.id; });
-            if (!still) return err('見たカードが動いたため交換できません');
-          }
           if (push) {
             P(push.from.pid).slots[push.from.slot] = null;
             P(push.to.pid).slots[push.to.slot] = push.card;
@@ -933,6 +948,13 @@ function onView(v){
   var prev = view;
   view = v;
   var now = Date.now(), nextTimer = Infinity;
+  var jobs = [];
+  var before = prev ? snapRects() : null;
+  if (prev && prev.round !== v.round && v.phase === 'peek'){
+    // 配るアニメーション
+    var n = 0;
+    v.players.forEach(function(p){ p.slots.forEach(function(s, i){ if (s) jobs.push({ src:'deck', dst: key(p.id, i), delay: (n++) * 45 }); }); });
+  }
   if (!prev || (prev.round !== v.round)){ ui.mode = null; ui.picks = []; ui.resultsClosed = false; }
   // 新しいログからアニメーション（公開されたカード・注目）
   (v.log || []).forEach(function(e){
@@ -945,6 +967,14 @@ function onView(v){
       if (e.drawSwap){ ui.links.push({ ka: key(e.drawSwap.pid, e.drawSwap.slot), kb: 'discard', kind: 'draw', until: now + 6000 }); toast(e.text, 3500); }
       if (e.highlight){ e.highlight.forEach(function(t){ ui.glows[key(t.pid, t.slot)] = now + 2600; }); }
       if (e.cabo || e.snapHit || e.snapMiss || e.end) toast(e.text, 3200);
+      if (e.cabo){ ui.caboFlash = { text: e.text, until: now + 3000 }; try{ if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }catch(x){} }
+      // カードの動き
+      if (e.drew) jobs.push({ src:'deck', dst:'drawn' });
+      if (e.fromDrawn) jobs.push({ src:'drawn', dst:'discard', card: e.fromDrawn, slow: true });
+      if (e.drawSwap){ var dk = key(e.drawSwap.pid, e.drawSwap.slot); jobs.push({ src:'drawn', dst: dk }); jobs.push({ src: dk, dst:'discard', card: e.card, delay: 120 }); }
+      if (e.swap){ var k1 = key(e.swap[0].pid, e.swap[0].slot), k2 = key(e.swap[1].pid, e.swap[1].slot); jobs.push({ src:k1, dst:k2, slow:true }); jobs.push({ src:k2, dst:k1, slow:true }); }
+      if (e.move) jobs.push({ src: key(e.move.from.pid, e.move.from.slot), dst: key(e.move.to.pid, e.move.to.slot), card: e.snapMiss && e.reveal ? e.reveal.card : null, slow:true });
+      if (e.snapHit && e.reveal) jobs.push({ src: key(e.reveal.pid, e.reveal.slot), dst:'discard', card: e.reveal.card, slow:true });
     }
   });
   if (v.log && v.log.length) ui.lastSeq = Math.max(ui.lastSeq, v.log[v.log.length-1].seq);
@@ -956,8 +986,49 @@ function onView(v){
   }
   ui.lastTurnPid = tp;
   if (v.phase !== 'end') ui.resultsClosed = false;
+  if (ui.caboFlash) setTimeout(function(){ if (ui.caboFlash && ui.caboFlash.until <= Date.now()){ ui.caboFlash = null; render(); } }, 3050);
   scheduleExpiry();
   render();
+  if (jobs.length) runJobs(jobs, before || {});
+}
+// ---------- カードが飛ぶアニメーション ----------
+function snapRects(){
+  var m = {};
+  document.querySelectorAll('[data-k]').forEach(function(el){ var r = el.getBoundingClientRect(); if (r.width) m[el.getAttribute('data-k')] = { left:r.left, top:r.top, width:r.width, height:r.height }; });
+  return m;
+}
+function runJobs(jobs, before){
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  jobs.forEach(function(j){
+    var toEl = document.querySelector('[data-k="' + j.dst + '"]');
+    var fromEl = document.querySelector('[data-k="' + j.src + '"]');
+    var fr = before[j.src] || (fromEl && fromEl.getBoundingClientRect());
+    if (!toEl || !fr || !fr.width) return;
+    var tr = toEl.getBoundingClientRect();
+    if (!tr.width) return;
+    var w = tr.width, hgt = tr.height;
+    var g = h('div', { class:'fly' });
+    var c = j.card ? cardFace(j.card, '') : cardBack('');
+    c.style.setProperty('--cw', w + 'px');
+    g.appendChild(c);
+    var sx = fr.width / w;
+    g.style.cssText = 'left:' + tr.left + 'px;top:' + tr.top + 'px;width:' + w + 'px;height:' + hgt + 'px;' +
+      'transform:translate(' + (fr.left - tr.left) + 'px,' + (fr.top - tr.top) + 'px) scale(' + sx + ');';
+    var dur = j.slow ? 650 : 420;
+    toEl.style.opacity = '0';
+    setTimeout(function(){
+      document.body.appendChild(g);
+      g.getBoundingClientRect();
+      g.style.transition = 'transform ' + dur + 'ms cubic-bezier(.3,.7,.2,1)';
+      g.style.transform = 'translate(0,0) scale(1) rotate(0deg)';
+      setTimeout(function(){
+        g.remove();
+        var cur = document.querySelector('[data-k="' + j.dst + '"]');
+        if (cur) cur.style.opacity = '';
+        if (toEl) toEl.style.opacity = '';
+      }, dur + 30);
+    }, j.delay || 0);
+  });
 }
 var expiryTimer = null;
 function scheduleExpiry(){
@@ -1020,7 +1091,7 @@ function renderHome(){
   var savedHost = store.get('cabo_host');
   var canResume = savedHost && savedHost.state && savedHost.state.phase !== 'lobby' && Date.now() - savedHost.t < 12*3600*1000;
   var codeFromUrl = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-  var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: ひでき', value: myName || last.name || '' });
+  var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: たろう', value: myName || last.name || '' });
   var codeIn = h('input', { class:'inp code-inp', maxlength:'4', placeholder:'ABCD', autocapitalize:'characters', autocomplete:'off', value: codeFromUrl });
   function takeName(){
     var n = cleanName(nameIn.value);
@@ -1148,11 +1219,11 @@ function validateMode(){
   if (m === 'snap' && !(view.snap && view.snap.open && (!view.snap.owner || view.snap.owner === myId))) ui.mode = null;
   if (m === 'swapDrawn' && !(isMyTurn() && t.step === 'decide')) ui.mode = null;
   if (m === 'pick' && !(isMyTurn() && t.step === 'ability' && t.abilityStage === 'pick')) { ui.mode = null; ui.picks = []; }
-  if ((m === 'swap11' || m === 'swap12') && !(isMyTurn() && t.step === 'ability' && t.abilityStage === 'swapChoice')) ui.mode = null;
+  if ((m === 'swap11' || m === 'swap12' || m === 'swapPick') && !(isMyTurn() && t.step === 'ability' && t.abilityStage === 'swapChoice')) ui.mode = null;
   if (m === 'give' && !view.pendingGive) ui.mode = null;
   if (!ui.mode && view.pendingGive) ui.mode = 'give';
   if (!ui.mode && isMyTurn() && t.step === 'ability' && t.abilityStage === 'pick') ui.mode = 'pick';
-  if (ui.mode !== 'pick') ui.picks = [];
+  if (ui.mode !== 'pick' && ui.mode !== 'swapPick') ui.picks = [];
 }
 function canTarget(pid, slot){
   var mine = pid === myId, m = ui.mode;
@@ -1161,13 +1232,14 @@ function canTarget(pid, slot){
     // カードが0枚の人には、11〜13で押し付けができる
     var none = !p.slots.some(Boolean);
     if (!none || mine) return false;
-    if (m === 'swap12') return true;
+    if (m === 'swap12' || m === 'swapPick') return true;
     if (m === 'pick'){ var rr = view.turn.abilityRank; return rr === 11 || rr === 13; }
     return false;
   }
   if (m === 'snap') return true;
   if (m === 'swapDrawn' || m === 'swap11' || m === 'give') return mine;
   if (m === 'swap12') return !mine;
+  if (m === 'swapPick') return true;
   if (m === 'pick'){
     var r = view.turn.abilityRank;
     if (r === 7 || r === 8 || r === 11) return !mine;
@@ -1184,6 +1256,11 @@ function onCardTap(pid, slot){
   else if (m === 'swapDrawn'){ ui.mode = null; act({ type:'swapDrawn', slot: slot }); }
   else if (m === 'swap11' || m === 'swap12'){ ui.mode = null; act({ type:'abilitySwap', target: t }); }
   else if (m === 'give'){ ui.mode = null; act({ type:'give', slot: slot }); }
+  else if (m === 'swapPick'){
+    ui.picks = ui.picks.filter(function(x){ return (x.pid === myId) !== mine; });
+    ui.picks.push(t);
+    if (ui.picks.length === 2){ var sp = ui.picks; ui.picks = []; ui.mode = null; act({ type:'abilitySwap', targets: sp }); }
+  }
   else if (m === 'pick'){
     var r = view.turn.abilityRank;
     if (r !== 13){ ui.mode = null; act({ type:'abilityLook', targets: [t] }); }
@@ -1301,14 +1378,14 @@ function renderGame(){
 
   // 中央：山札・捨て場・引いたカード
   var deckTarget = isMyTurn() && t.step === 'draw';
-  var deckEl = h('div', { class:'stack' }, cardBack(deckTarget ? 'target' : ''));
+  var deckEl = h('div', { class:'stack', 'data-k':'deck' }, cardBack(deckTarget ? 'target' : ''));
   if (deckTarget) deckEl.addEventListener('click', function(){ act({ type:'draw' }); });
   var center = [
     h('div', { class:'pile' }, deckEl, h('span', { text:'山札 ' + v.deckCount })),
     h('div', { class:'pile' }, (function(){ var d = v.discardTop ? cardFace(v.discardTop, ui.glows['discard'] ? 'glow' : '') : h('div', { class:'slot empty' }); d.setAttribute('data-k', 'discard'); markLinked(d, 'discard'); return d; })(), h('span', { text:'捨て場' }))
   ];
-  if (v.drawn) center.push(h('div', { class:'pile drawn' }, cardFace(v.drawn, 'glow'), h('span', { class:'lbl', text:'引いたカード' })));
-  else if (t && t.hasDrawn && t.pid !== myId) center.push(h('div', { class:'pile drawn' }, cardBack(''), h('span', { text: nameOf(t.pid) + 'が引いたカード' })));
+  if (v.drawn) center.push(h('div', { class:'pile drawn' }, (function(){ var d = cardFace(v.drawn, 'glow'); d.setAttribute('data-k', 'drawn'); return d; })(), h('span', { class:'lbl', text:'引いたカード' })));
+  else if (t && t.hasDrawn && t.pid !== myId) center.push(h('div', { class:'pile drawn' }, (function(){ var d = cardBack(''); d.setAttribute('data-k', 'drawn'); return d; })(), h('span', { text: nameOf(t.pid) + 'が引いたカード' })));
   var centerEl = h('div', { class:'center' }, center);
 
   // 同じ数字を出すボタン
@@ -1335,6 +1412,11 @@ function renderGame(){
   if (ui.logOpen) setTimeout(function(){ logEl.scrollTop = logEl.scrollHeight; }, 0);
 
   var wrap = h('div', null, top, banners, opps, centerEl, snapEl, mine, renderAction(), logEl);
+  if (v.caboBy && v.phase === 'play') wrap.appendChild(h('div', { class:'cabo-frame' }));
+  if (ui.caboFlash && ui.caboFlash.until > Date.now()) wrap.appendChild(h('div', { class:'cabo-flash' },
+    h('div', { class:'cabo-big', text:'CABO!' }),
+    h('div', { class:'cabo-sub', text: nameOf(v.caboBy) + 'が宣言しました' }),
+    h('div', { class:'cabo-sub2', text: v.caboBy === myId ? 'ほかの人があと1回ずつ遊んだら終了' : 'あなたもあと1回で終了です' })));
   if (v.phase === 'end' && !ui.resultsClosed) wrap.appendChild(renderResults());
   return wrap;
 }
@@ -1423,25 +1505,23 @@ function renderAction(){
       add(msg('青い枠のカードが見えています。覚えたら閉じてください。', peekText()),
           h('button', { class:'btn primary wide', onclick: function(){ act({ type:'abilityDone' }); }, text:'覚えた（閉じる）' }));
     } else if (st === 'swapChoice'){
-      if (ui.mode === 'swap11') add(msg((t.looked || []).some(function(x){ var q = P(x.pid); return x.pid !== myId && q && !q.slots[x.slot]; }) ? '押し付ける' : '交換する', b('自分の'), 'カードをタップしてください。'), h('button', { class:'btn wide', onclick: function(){ ui.mode = null; render(); }, text:'戻る' }));
-      else if (ui.mode === 'swap12') add(msg('交換する', b('他の人の'), 'カードをタップしてください。カードが0枚の人の空いた場所を選ぶと、見たカードを押し付けます。'), h('button', { class:'btn wide', onclick: function(){ ui.mode = null; render(); }, text:'戻る' }));
-      else {
+      var zeroNames = view.players.filter(function(q){ return q.id !== myId && !q.slots.some(Boolean); }).map(function(q){ return q.name; });
+      var zeroTxt = zeroNames.length ? 'カードが0枚の' + zeroNames.join('、') + 'の空いた場所を選ぶと、自分のカードを一方的に押し付けます。' : '';
+      if (ui.mode === 'swapPick'){
+        add(msg('交換する', b('他の人のカード'), 'と', b('自分のカード'), 'を1枚ずつタップしてください。', b('見たカード以外でもOK'), 'です。' + (ui.picks.length ? '（あと1枚）' : '')),
+            zeroTxt ? h('div', { class:'sub', text: zeroTxt }) : null,
+            h('button', { class:'btn wide', onclick: function(){ ui.mode = null; ui.picks = []; render(); }, text:'戻る' }));
+      } else {
+        var hasPeek = view.peek && view.peek.length;
+        add(msg(hasPeek ? '青い枠のカードが見えています。' : '', peekText(), '交換しますか？'),
+            h('div', { class:'sub', text: '交換するカードは、見たカード以外からも自由に選べます。' + zeroTxt }));
         var lk = t.looked || [];
-        var pushTo = lk.filter(function(x){ var q = P(x.pid); return x.pid !== myId && q && !q.slots[x.slot]; })[0];
-        if (pushTo){
-          add(msg(b(nameOf(pushTo.pid)), 'はカードを持っていないので、自分のカードを', b('一方的に押し付けられます'), '。', peekText()));
-          var pb = rk === 11
-            ? h('button', { class:'btn primary', onclick: function(){ ui.mode = 'swap11'; render(); }, text:'押し付けるカードを選ぶ' })
-            : h('button', { class:'btn primary', onclick: function(){ act({ type:'abilitySwap' }); }, text:'見たカードを押し付ける' });
-          add(btns(h('button', { class:'btn', onclick: function(){ act({ type:'abilityDone' }); }, text:'押し付けない' }), pb));
-          return box;
-        }
-        add(msg('青い枠のカードが見えています。', peekText(), '交換しますか？'));
-        var swapBtn;
-        if (rk === 11) swapBtn = h('button', { class:'btn primary', onclick: function(){ ui.mode = 'swap11'; render(); }, text:'自分のカードと交換' });
-        else if (rk === 12) swapBtn = h('button', { class:'btn primary', onclick: function(){ ui.mode = 'swap12'; render(); }, text:'他の人のカードと交換' });
-        else swapBtn = h('button', { class:'btn primary', onclick: function(){ act({ type:'abilitySwap' }); }, text:'この2枚を交換' });
-        add(btns(h('button', { class:'btn', onclick: function(){ act({ type:'abilityDone' }); }, text:'交換しない' }), swapBtn));
+        var both = rk === 13 && lk.length === 2 && lk.every(function(x){ var q = P(x.pid); return q && q.slots[x.slot]; });
+        add(btns(
+          h('button', { class:'btn', onclick: function(){ act({ type:'abilityDone' }); }, text:'交換しない' }),
+          h('button', { class:'btn primary', onclick: function(){ ui.mode = 'swapPick'; ui.picks = []; render(); }, text:'交換するカードを選ぶ' })
+        ));
+        if (both) add(h('button', { class:'btn wide', onclick: function(){ act({ type:'abilitySwap' }); }, text:'見た2枚をそのまま交換' }));
       }
     }
   } else if (t.step === 'end'){
@@ -1538,6 +1618,7 @@ function renderRules(){
         h('li', { text:'J（11）：他の人のカードを1枚見て、自分のカードと交換してもよい' }),
         h('li', { text:'Q（12）：自分のカードを1枚見て、他の人のカードと交換してもよい' }),
         h('li', { text:'K（13）：他の人と自分のカードを1枚ずつ見て、交換してもよい' }),
+        h('li', { text:'J・Q・Kで交換するカードは、見たカード以外からも自由に選べます。' }),
         h('li', { text:'J・Q・Kで、カードが0枚の人を相手に選んだ場合は、交換ではなく自分のカードを一方的に押し付けます。' })
       ),
       h('h3', { text:'同じ数字を出す' }),
