@@ -1410,6 +1410,7 @@ function scheduleReconnect(ms){
   }, ms);
 }
 function leave(msg){
+  if (view) params.delete('room');
   try{ if (peer) peer.destroy(); }catch(e){}
   peer = null; hostConn = null; role = null; game = null; view = null; conns = {};
   solo = false; stopCpuLoop(); stopTutorial(); ui.tutOpen = false;
@@ -1600,7 +1601,10 @@ function renderHome(){
   var last = store.get('cabo_last') || {};
   var savedHost = store.get('cabo_host');
   var canResume = savedHost && savedHost.state && savedHost.state.phase !== 'lobby' && Date.now() - savedHost.t < 12*3600*1000;
+  // QRコードやリンクから来た人には、参加専用の画面を出す（自分がホストの部屋を開き直したときは除く）
   var codeFromUrl = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  var ownRoom = !!(savedHost && savedHost.code === codeFromUrl && savedHost.state && savedHost.state.hostId === myId);
+  if (codeFromUrl.length !== 4 || ownRoom) codeFromUrl = '';
   var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: たろう', value: myName || last.name || '' });
   var codeIn = h('input', { class:'inp code-inp', maxlength:'4', placeholder:'ABCD', autocapitalize:'characters', autocomplete:'off', enterkeyhint:'go', value: codeFromUrl });
   function normCode(){ return codeIn.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
@@ -1630,14 +1634,14 @@ function renderHome(){
     h('h2', { text:'1人で遊ぶ（CPU対戦）' }),
     seg('CPUの人数', [[1,'1人'],[2,'2人'],[3,'3人']], 'n'),
     seg('CPUの強さ', [[1,'よわい'],[2,'ふつう'],[3,'つよい']], 'level'),
-    h('button', { class: codeFromUrl || !tutDone().length ? 'btn wide' : 'btn primary wide', onclick: function(){ soloName(); keepAwake(); startSolo(opt.n, opt.level); }, text:'CPUと対戦する' }),
+    h('button', { class: !tutDone().length ? 'btn wide' : 'btn primary wide', onclick: function(){ soloName(); keepAwake(); startSolo(opt.n, opt.level); }, text:'CPUと対戦する' }),
     canSolo ? h('button', { class:'btn wide', style:'margin-top:8px', onclick: function(){ soloName(); keepAwake(); resumeSolo(savedSolo); }, text:'前の対戦の続きから' }) : null
   );
   function openTut(){ soloName(); ui.tutOpen = true; render(); }
   var tutBox = h('div', { class:'box' },
     h('h2', { text:'はじめての人へ' }),
     h('p', { class:'note', style:'margin:0 0 10px', text:'実際の画面でカードを動かしながら、7つの短い練習でルールを覚えられます。' }),
-    h('button', { class:'btn wide' + (tutDone().length || codeFromUrl ? '' : ' primary'), onclick: openTut, text:'遊び方を練習する' })
+    h('button', { class:'btn wide' + (tutDone().length ? '' : ' primary'), onclick: openTut, text:'遊び方を練習する' })
   );
   function join(){
     if (!takeName()) return;
@@ -1650,7 +1654,7 @@ function renderHome(){
     h('label', { class:'f', text:'部屋コード（ホストの画面に出ている4文字）' }),
     codeIn,
     h('div', { style:'height:10px' }),
-    h('button', { class: codeFromUrl ? 'btn primary wide' : 'btn wide', onclick: join, text:'参加する' })
+    h('button', { class: 'btn wide', onclick: join, text:'参加する' })
   );
   var hostBox = h('div', { class:'box' },
     h('h2', { text:'友達と遊ぶ：部屋を作る（ホスト）' }),
@@ -1664,19 +1668,37 @@ function renderHome(){
       startHost(savedHost.code, true);
     }, text:'前の部屋（' + savedHost.code + '）を再開する' }) : null
   );
-  return h('div', { class:'home' },
+  var logo = [
     h('h1', { class:'logo' }, 'Cabo', h('small', { text:'みんなのスマホで遊ぶトランプ' })),
-    h('div', { class:'suits' }, '♠', h('b', { text:'♥' }), '♣', h('b', { text:'♦' })),
+    h('div', { class:'suits' }, '♠', h('b', { text:'♥' }), '♣', h('b', { text:'♦' }))
+  ];
+  if (codeFromUrl) return h('div', { class:'home' }, logo,
+    h('div', { class:'box' },
+      h('h2', { style:'text-align:center', text:'この部屋に参加します' }),
+      h('div', { class:'roomcode', text: codeFromUrl }),
+      h('div', { style:'height:10px' }),
+      h('label', { class:'f', text:'あなたの名前' }), nameIn,
+      h('div', { style:'height:14px' }),
+      h('button', { class:'btn primary wide', onclick: join, text:'参加する' })
+    ),
+    h('div', { id:'status', class:'status', text: ui.status }),
+    h('button', { class:'btn', onclick: function(){ dropInvite(); ui.status = ''; render(); window.scrollTo(0, 0); }, text:'ホーム画面に戻る' })
+  );
+  var resumeFirst = ownRoom && canResume;
+  return h('div', { class:'home' }, logo,
     h('div', { class:'box' }, h('label', { class:'f', text:'あなたの名前' }), nameIn),
-    codeFromUrl ? joinBox : tutBox,
-    codeFromUrl ? tutBox : soloBox,
-    codeFromUrl ? h('div', { class:'sep', text:'または' }) : hostBox,
-    codeFromUrl ? hostBox : joinBox,
-    codeFromUrl ? soloBox : null,
+    resumeFirst ? hostBox : null,
+    tutBox, soloBox,
+    resumeFirst ? null : hostBox,
+    joinBox,
     h('div', { id:'status', class:'status', text: ui.status }),
     h('button', { class:'btn', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
     h('p', { class:'note', text:'アカウント登録は不要です。友達と遊ぶときは、全員が同じWi‑Fiにつながっていると安定します。' })
   );
+}
+function dropInvite(){
+  params.delete('room');
+  try{ history.replaceState(null, '', location.pathname + (LOCAL ? '?local=1' : '')); }catch(e){}
 }
 function renderConnecting(){
   return h('div', { class:'home' },
