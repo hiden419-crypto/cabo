@@ -1166,15 +1166,17 @@ var LESSONS = [
     { t:'見られるのは**手前の2枚**だけ、しかも**最初の1回だけ**。4と9ですね。覚えたら押そう。', b:'覚えた', memo:['H4','S9'], until:function(){ return !view.initialPeek; } },
     { t:'もう見えません。ここからは記憶の勝負！ 練習中だけ、覚えたカードを**📝メモ**で表示します（本番では出ません）。' }
   ]},
-  { title:'引いて、交換するか捨てる', first:'me', me:['D10','C6','H4','S9'], op:['C7','H8','S1','C11'], deck:['D2','D3','C5'], memo:['H4','S9'], steps:[
+  { title:'引いて、交換するか捨てる', first:'me', me:['D10','C6','H4','S9'], op:['C7','H8','S1','C11'], deck:['D2','C5','H3'], memo:['H4','S9'], steps:[
     drawS('あなたの番です。まず山札から1枚引こう。'),
     { t:'**2**が来た！ 覚えている**9**と取り替えれば、合計が7点減ります。', b:'自分のカードと交換', until:function(){ return ui.mode === 'swapDrawn'; } },
     { t:'**右下の9**をタップ。', c:[['me',3]], memo:['D2'], until:function(){ return tStep() === 'end'; } },
     endS('9は捨て場へ行き、右下は2になりました。番を終えよう。'),
     { t:'相手の番です。何をしているか見ていよう。', cpu:['draw','discardDrawn','endTurn'] },
     drawS('もう一度あなたの番。1枚引こう。'),
-    { t:'今度は**5**。手前の4や2と交換すると、点が増えて損です。こんなときは**そのまま捨てる**。', b:'捨てる', until:function(){ return tStep() === 'end'; } },
-    { t:'これが基本の流れ。**引く → 交換するか捨てる → 番を終える**、だけです。' }
+    { t:'今度は**3**。上の2枚は**まだ知らないカード**ですね。知らないカードは**平均6〜7点**なので、小さいカードとは交換するのがお得！', b:'自分のカードと交換', until:function(){ return ui.mode === 'swapDrawn'; } },
+    { t:'まだ知らない**左上**をタップ。', c:[['me',0]], memo:['H3'], until:function(){ return tStep() === 'end'; } },
+    { t:'出てきたのは**10**！ 7点減って、左上が3だと分かるようにもなりました。運しだいで損をすることもあるけど、くり返すほど得になります。' },
+    { t:'逆に、手元より**大きいカードはそのまま捨てる**のが基本。流れは **引く → 交換するか捨てる → 番を終える**、だけです。' }
   ]},
   { title:'同じ数字を出す：自分のカード', first:'op', me:['D10','C6','H4','S4'], op:['C7','H8','S1','C11'], deck:['D4'], memo:['H4','S4'], steps:[
     { t:'一番の見せ場です。捨て場と**同じ数字**のカードは、**自分の番でなくても**出して減らせます。今、手前の2枚は**4と4**です。' },
@@ -1600,7 +1602,11 @@ function renderHome(){
   var canResume = savedHost && savedHost.state && savedHost.state.phase !== 'lobby' && Date.now() - savedHost.t < 12*3600*1000;
   var codeFromUrl = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: たろう', value: myName || last.name || '' });
-  var codeIn = h('input', { class:'inp code-inp', maxlength:'4', placeholder:'ABCD', autocapitalize:'characters', autocomplete:'off', value: codeFromUrl });
+  var codeIn = h('input', { class:'inp code-inp', maxlength:'4', placeholder:'ABCD', autocapitalize:'characters', autocomplete:'off', enterkeyhint:'go', value: codeFromUrl });
+  function normCode(){ return codeIn.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function onEnter(el, fn){ el.addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); fn(); } }); }
+  onEnter(codeIn, function(){ join(); });
+  onEnter(nameIn, function(){ if (normCode().length === 4) join(); else nameIn.blur(); });
   function takeName(){
     var n = cleanName(nameIn.value);
     if (!nameIn.value.trim()){ toast('名前を入れてください'); nameIn.focus(); return null; }
@@ -1635,7 +1641,7 @@ function renderHome(){
   );
   function join(){
     if (!takeName()) return;
-    var c = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    var c = normCode();
     if (c.length !== 4){ toast('4文字の部屋コードを入れてください'); codeIn.focus(); return; }
     keepAwake(); startGuest(c);
   }
@@ -2185,6 +2191,10 @@ function renderRules(){
         h('li', { text:'そのまま捨てるか、自分の伏せたカード1枚と交換します（交換したカードは捨て場へ）。' }),
         h('li', { text:'引いたカードをそのまま捨てたときだけ、7〜Kの能力が使えます（使わなくてもOK）。' }),
         h('li', { text:'番の終わりにCaboを宣言できます。' })
+      ),
+      h('h3', { text:'コツ' }),
+      h('ul', null,
+        h('li', { text:'伏せカードの平均は約6.5点。5以下のカードを引いたら、大きいと分かっているカードか、まだ知らないカードと交換するのがお得です。' })
       ),
       h('h3', { text:'能力' }),
       h('ul', null,
