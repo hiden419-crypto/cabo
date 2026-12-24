@@ -170,6 +170,29 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .peekcap{font-size:10px;color:#7cc4ff;font-weight:700}
 .menu-list{display:flex;flex-direction:column;gap:10px}
 .menu-list .note{margin:-4px 0 4px}
+.toast{pointer-events:none}
+.tut .toast{display:none}
+.tut .mine .grid{--cw:clamp(44px,12.5vw,60px);--gap:7px}
+.tut .opp .grid{--cw:clamp(30px,9.5vw,44px);--gap:6px}
+.tut .center{--cw:clamp(42px,11.5vw,56px)}
+.tut .drawn{--cw:clamp(46px,12.5vw,62px)}
+.tut .mine{padding:6px 8px 9px;gap:6px}
+.action.coach{position:sticky;bottom:6px;z-index:32;background:#0a2c1e;border:2px solid var(--gold)}
+.action.coach .msg{font-size:15px}
+.tut .action .btn:disabled{background:rgba(255,255,255,.12);color:var(--ink)}
+.tut .action .btn.hint{background:var(--gold);color:#2b1d00}
+.hint{animation:hintpulse 1.2s ease-in-out infinite}
+@keyframes hintpulse{0%,100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}50%{box-shadow:0 0 0 4px rgba(255,255,255,.75)}}
+.card .mark.memo{background:var(--gold);color:#2b1d00;font-size:max(11px,calc(var(--cw)*.24))}
+.btn.lesson{justify-content:space-between;text-align:left}
+.lesson .ok{font-size:12px;color:var(--accent);flex:none}
+.lesson.primary .ok{color:inherit}
+.badge.cpu{background:rgba(255,255,255,.2);color:var(--ink)}
+.seg{display:flex;gap:6px;margin-bottom:12px}
+.seg .btn{flex:1;padding:8px 6px}
+.seg .btn.on{background:var(--ink);color:#123d2b}
+.btn.mini{min-height:44px;padding:6px 14px;font-size:13px}
+.plist .btn.mini{margin:-4px 0 -4px auto}
 </style>
 </head>
 <body>
@@ -646,9 +669,174 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 </script>
 
 <script>
+// ===== CPU の頭脳 =====
+// 受け取るのは「その席から見える情報（viewFor）」だけ。伏せカードの中身は、自分で見たものしか知らない。
+(function (root) {
+  'use strict';
+  var C = root.Cabo || (typeof require !== 'undefined' ? require('./engine.js') : null);
+  var UNKNOWN = 6.5, OPP_UNKNOWN = 5.5;   // 知らないカードの平均的な点数
+  var LEVELS = {
+    1: { name: 'よわい', forget: .35, lose: .6, snap: .35, react: [4500, 7500], cabo: 9, slip: .25, spy: .4 },
+    2: { name: 'ふつう', forget: .08, lose: .2, snap: .75, react: [3000, 5000], cabo: 6, slip: .05, spy: .8 },
+    3: { name: 'つよい', forget: 0, lose: 0, snap: 1, react: [1800, 3200], cabo: 5, slip: 0, spy: 1 }
+  };
+  function k(pid, slot) { return pid + ':' + slot; }
+  function create(id, level) { return { id: id, level: level, mem: {}, round: -1, seq: 0, incoming: null }; }
+
+  function observe(b, v, rng) {
+    rng = rng || Math.random;
+    var L = LEVELS[b.level], m = b.mem;
+    function learn(key, card) { if (card && rng() >= L.forget) m[key] = card; else delete m[key]; }
+    if (v.round !== b.round) {
+      b.round = v.round; b.mem = m = {}; b.incoming = null;
+      b.seq = v.log.length ? v.log[v.log.length - 1].seq : 0;
+      b.sawInitial = false;
+    }
+    if (v.initialPeek && !b.sawInitial) {
+      v.initialPeek.forEach(function (x) { learn(k(b.id, x.slot), x.card); });
+      b.sawInitial = true;
+    }
+    v.log.forEach(function (e) {
+      if (e.seq <= b.seq) return;
+      b.seq = e.seq;
+      var x, y, t;
+      if (e.reveal) {
+        x = k(e.reveal.pid, e.reveal.slot);
+        delete m[x];
+        if (e.snapMiss) learn(e.move ? k(e.move.to.pid, e.move.to.slot) : x, e.reveal.card);
+      } else if (e.move) {
+        x = k(e.move.from.pid, e.move.from.slot); y = k(e.move.to.pid, e.move.to.slot);
+        t = m[x]; delete m[x]; delete m[y];
+        if (t && rng() >= L.lose) m[y] = t;
+      } else if (e.swap) {
+        x = k(e.swap[0].pid, e.swap[0].slot); y = k(e.swap[1].pid, e.swap[1].slot);
+        t = m[x]; var u = m[y]; delete m[x]; delete m[y];
+        if (t && rng() >= L.lose) m[y] = t;
+        if (u && rng() >= L.lose) m[x] = u;
+      } else if (e.drawSwap) {
+        x = k(e.drawSwap.pid, e.drawSwap.slot); delete m[x];
+        if (e.drawSwap.pid === b.id && b.incoming) { learn(x, b.incoming); b.incoming = null; }
+      }
+    });
+    if (v.peek) v.peek.forEach(function (x) {
+      var key = k(x.pid, x.slot), mark = v.round + '/' + key + '/' + x.card.id;
+      if (!x.here || b.lastPeek === mark) return;
+      learn(key, x.card); if (v.peek.length === 1) b.lastPeek = mark;
+    });
+  }
+
+  function table(b, v) {
+    var mine = [], opp = [], empty = [];
+    v.players.forEach(function (p) {
+      var any = p.slots.some(Boolean);
+      if (!any && p.id !== b.id) empty.push({ pid: p.id, slot: 0 });
+      p.slots.forEach(function (s, i) {
+        if (!s) return;
+        var c = b.mem[k(p.id, i)] || null, me = p.id === b.id;
+        (me ? mine : opp).push({ pid: p.id, slot: i, card: c, val: c ? C.cardValue(c) : (me ? UNKNOWN : OPP_UNKNOWN) });
+      });
+    });
+    return { mine: mine, opp: opp, empty: empty };
+  }
+  function pick(a, rng) { return a.length ? a[Math.floor(rng() * a.length)] : null; }
+  function worst(mine) { return mine.reduce(function (a, x) { return !a || x.val > a.val ? x : a; }, null); }
+  function ref(x) { return { pid: x.pid, slot: x.slot }; }
+
+  // 数字 r が捨て場に出たとき、続けて出して減らせる点数
+  function snapGain(T, r, except) {
+    var g = 0, rest = T.mine.filter(function (x) { return x !== except; });
+    rest.forEach(function (x) { if (x.card && x.card.r === r && x.val > 0) g += x.val; });
+    var w = worst(rest);
+    if (w && T.opp.some(function (x) { return x.card && x.card.r === r; })) g += Math.max(0, w.val) * .7;
+    return g;
+  }
+  function abilityGain(T, r) {
+    if (r < 7) return 0;
+    var unk = T.mine.some(function (x) { return !x.card; }), w = worst(T.mine);
+    if (r <= 8) return .4;
+    if (r <= 10) return unk ? 1.2 : 0;
+    if (!w) return 0;
+    if (T.empty.length) return w.val;
+    var low = T.opp.reduce(function (a, x) { return Math.min(a, x.val); }, 99);
+    return Math.max(.8, (w.val - low) * .8) + (unk ? .6 : 0);
+  }
+
+  function bestSwap(b, v, T) {
+    if (!T.mine.length) return null;
+    if (T.empty.length) { var w = worst(T.mine); if (w.val > 0) return [T.empty[0], w]; }
+    var best = null, bg = 1.5;
+    T.mine.forEach(function (a) {
+      T.opp.forEach(function (o) {
+        var g = a.val - o.val; if (g > 0 && o.pid === v.caboBy) g *= 1.4;
+        if (g > bg) { bg = g; best = [o, a]; }
+      });
+    });
+    return best;
+  }
+
+  function turnAction(b, v, rng) {
+    rng = rng || Math.random;
+    var L = LEVELS[b.level], t = v.turn, T = table(b, v), slip = rng() < L.slip;
+    if (t.step === 'draw') return { type: 'draw' };
+    if (t.step === 'decide') {
+      var d = v.drawn, dv = C.cardValue(d), best = null, bs = -99;
+      T.mine.forEach(function (x) {
+        var g = x.val - dv + (x.card ? snapGain(T, x.card.r, x) * L.snap : .3);
+        if (g > bs) { bs = g; best = x; }
+      });
+      var ds = snapGain(T, d.r, null) * L.snap + abilityGain(T, d.r) * L.spy;
+      if (slip) ds += 3;
+      if (best && bs > ds && bs > 0) { b.incoming = d; return { type: 'swapDrawn', slot: best.slot }; }
+      return { type: 'discardDrawn' };
+    }
+    if (t.step === 'ability') {
+      if (t.abilityStage === 'seen') return { type: 'abilityDone' };
+      if (t.abilityStage === 'pick') {
+        var r = t.abilityRank;
+        var ou = T.opp.filter(function (x) { return !x.card; }), mu = T.mine.filter(function (x) { return !x.card; });
+        var o = T.empty[0] || pick(ou, rng) || pick(T.opp, rng), m = pick(mu, rng) || worst(T.mine);
+        if (r <= 8) { o = pick(ou, rng); return o ? { type: 'abilityLook', targets: [ref(o)] } : { type: 'abilityDone' }; }
+        if (r <= 10) return mu.length ? { type: 'abilityLook', targets: [ref(m)] } : { type: 'abilityDone' };
+        if (r === 11) return o && m ? { type: 'abilityLook', targets: [ref(o)] } : { type: 'abilityDone' };
+        if (r === 12) return m && o ? { type: 'abilityLook', targets: [ref(m)] } : { type: 'abilityDone' };
+        return o && m ? { type: 'abilityLook', targets: [ref(o), ref(m)] } : { type: 'abilityDone' };
+      }
+      var s = slip ? null : bestSwap(b, v, T);
+      return s ? { type: 'abilitySwap', targets: [ref(s[0]), ref(s[1])] } : { type: 'abilityDone' };
+    }
+    // ターンの終わり：Caboを宣言するか
+    var cabo = false;
+    if (!v.caboBy) {
+      var tot = 0, unk = 0, by = {};
+      T.mine.forEach(function (x) { tot += x.val; if (!x.card) unk++; });
+      v.players.forEach(function (p) { if (p.id !== b.id) by[p.id] = 0; });
+      T.opp.forEach(function (x) { by[x.pid] += x.val; });
+      var low = Math.min.apply(null, Object.keys(by).map(function (q) { return by[q]; }));
+      cabo = unk === 0 && (tot <= 0 || (tot <= L.cabo && (b.level === 1 || tot < low)) || (b.level === 3 && tot <= 9 && tot < low - 6));
+    }
+    return cabo ? { type: 'endTurn', cabo: true } : { type: 'endTurn' };
+  }
+
+  // 捨て場と同じ数字を知っていれば出す
+  function snapAction(b, v) {
+    if (v.phase !== 'play' || !v.snap || !v.snap.open || v.pendingGive) return null;
+    if (v.snap.owner && v.snap.owner !== b.id) return null;
+    var T = table(b, v), r = v.snap.rank, best = null, bg = 0, w = worst(T.mine);
+    T.mine.forEach(function (x) { if (x.card && x.card.r === r && x.val > bg) { bg = x.val; best = x; } });
+    if (!best && w && w.val > 2) best = T.opp.filter(function (x) { return x.card && x.card.r === r; })[0] || null;
+    return best ? { type: 'snap', pid: best.pid, slot: best.slot } : null;
+  }
+  function giveAction(b, v) { var w = worst(table(b, v).mine); return w ? { type: 'give', slot: w.slot } : null; }
+
+  var api = { LEVELS: LEVELS, create: create, observe: observe, turnAction: turnAction, snapAction: snapAction, giveAction: giveAction };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CaboBot = api;
+})(typeof window !== 'undefined' ? window : this);
+</script>
+
+<script>
 (function(){
 'use strict';
-var C = window.Cabo;
+var C = window.Cabo, BOT = window.CaboBot;
 var PREFIX = 'cabo-hk1-';
 var params = new URLSearchParams(location.search);
 var LOCAL = params.get('local') === '1';
@@ -761,14 +949,17 @@ var peer = null;
 var game = null;        // ホストだけ
 var conns = {};         // ホスト: pid -> conn
 var hostConn = null;    // ゲスト
+var solo = false;       // 1人用（CPU対戦）
+var bots = {};          // ホスト: CPUのid -> 記憶
 var reconnectTimer = null, connectTimeout = null;
 var view = null;
 var ui = { mode: null, picks: [], lastSeq: 0, flashes: {}, glows: {}, links: [], menuOpen: false, logOpen: false, rulesOpen: false, resultsClosed: false, lastTurnPid: null, status: '' };
 
 // ---------- ホスト ----------
 function saveHost(){
-  if (role !== 'host' || !game) return;
-  store.set('cabo_host', { code: roomCode, t: Date.now(), name: myName, state: game.serialize() });
+  if (role !== 'host' || !game || tut) return;
+  if (solo) store.set('cabo_solo', { t: Date.now(), name: myName, state: game.serialize(), bots: bots });
+  else store.set('cabo_host', { code: roomCode, t: Date.now(), name: myName, state: game.serialize(), bots: bots });
 }
 function startHost(code, resume){
   var Ctor = PeerCtor();
@@ -785,7 +976,7 @@ function startHost(code, resume){
         game.addPlayer(myId, myName);
       }
       store.set('cabo_last', { code: code, name: myName });
-      history.replaceState(null, '', shareUrl(code, true));
+      try{ history.replaceState(null, '', shareUrl(code, true)); }catch(e){}
       broadcast();
     });
     peer.on('connection', function(conn){
@@ -814,7 +1005,7 @@ function onHostData(conn, d){
   if (!d || typeof d !== 'object') return;
   if (d.t === 'hello'){
     var pid = String(d.pid || '').slice(0, 40), name = cleanName(d.name);
-    if (!pid || pid === myId){ conn.send({ t:'err', msg:'接続できませんでした', fatal:true }); return; }
+    if (!pid || pid === myId || isCpu(pid)){ conn.send({ t:'err', msg:'接続できませんでした', fatal:true }); return; }
     var r = game.addPlayer(pid, name);
     if (!r.ok){ conn.send({ t:'err', msg:r.error, fatal:true }); setTimeout(function(){ try{ conn.close(); }catch(e){} }, 500); return; }
     if (conns[pid] && conns[pid] !== conn){ var old = conns[pid]; old._replaced = true; try{ old.close(); }catch(e){} }
@@ -841,13 +1032,326 @@ function onHostClose(conn){
 }
 function broadcast(){
   if (!game) return;
+  Object.keys(bots).forEach(function(id){ BOT.observe(bots[id], game.viewFor(id)); });
   saveHost();
   game.players().forEach(function(p){
-    if (p.id === myId) return;
+    if (p.id === myId || isCpu(p.id)) return;
     var c = conns[p.id];
     if (c && c.open){ try{ c.send({ t:'view', v: game.viewFor(p.id) }); }catch(e){} }
   });
   onView(game.viewFor(myId));
+}
+
+// ---------- CPU（ホストのスマホで動く） ----------
+var CPU_NAMES = ['ハル', 'ソラ', 'リン', 'ナギ'];
+var SPEED = LOCAL ? (+params.get('speed') || 1) : 1; // テスト用
+var cpuTimer = null, cpuTurn = { key: '', at: 0 }, cpuSnap = {}, cpuHold = 0;
+function isCpu(id){ return String(id).slice(0, 4) === 'cpu-'; }
+function cpuLevel(id){ return +String(id).charAt(4) || 2; }
+function addCpu(level){
+  var used = game.players().map(function(p){ return p.name; });
+  var name = CPU_NAMES.filter(function(n){ return used.indexOf(n) < 0; })[0] || 'CPU';
+  var id = 'cpu-' + level + '-' + rid(6), res = game.addPlayer(id, name);
+  if (!res.ok){ toast(res.error); return; }
+  bots[id] = BOT.create(id, level);
+  startCpuLoop();
+}
+function removeCpu(id){ game.removePlayer(id); delete bots[id]; broadcast(); }
+function restoreBots(saved){
+  bots = {};
+  game.players().forEach(function(p){ if (isCpu(p.id)) bots[p.id] = (saved && saved[p.id]) || BOT.create(p.id, cpuLevel(p.id)); });
+  startCpuLoop();
+}
+function startCpuLoop(){ if (!cpuTimer) cpuTimer = setInterval(cpuTick, Math.max(20, 150 / SPEED)); }
+function stopCpuLoop(){ clearInterval(cpuTimer); cpuTimer = null; bots = {}; cpuSnap = {}; cpuTurn = { key: '', at: 0 }; cpuHold = 0; }
+function wait(a, b){ return (a + Math.random() * (b - a)) / SPEED; }
+function cpuDo(id, a){
+  var res = game.dispatch(id, a);
+  if (!res.ok && window.console) console.warn('CPU', a, res.error);
+  broadcast();
+  return res.ok;
+}
+// 人がカードを選んでいる間は、CPUは待つ
+function humanBusy(now){
+  if (game.players().some(function(p){ return p.pendingGive && !isCpu(p.id) && p.connected; })) return true;
+  if (ui.caboFlash && ui.caboFlash.until > now) return true;
+  if (solo && (ui.menuOpen || ui.rulesOpen || ui.ask || document.visibilityState !== 'visible')) return true;
+  if (ui.mode === 'snap'){
+    if (!cpuHold) cpuHold = now;
+    return solo || now - cpuHold < 8000; // 友達がいるときは待ちすぎない
+  }
+  cpuHold = 0;
+  return false;
+}
+function cpuTick(){
+  if (role !== 'host' || !game) return;
+  var S = game.state(), now = Date.now(), ids = Object.keys(bots);
+  if (!ids.length || (S.phase !== 'peek' && S.phase !== 'play')) return;
+  var i, id, v;
+  if (humanBusy(now)){
+    cpuTurn.at = Math.max(cpuTurn.at, now + 700 / SPEED);
+    ids.forEach(function(q){ if (cpuSnap[q]) cpuSnap[q].at = Math.max(cpuSnap[q].at, now + 900 / SPEED); });
+    return;
+  }
+  if (S.phase === 'peek'){
+    for (i = 0; i < ids.length; i++){
+      var p = game.players().filter(function(q){ return q.id === ids[i]; })[0];
+      var key0 = 'peek' + S.round;
+      if (!cpuSnap[ids[i]] || cpuSnap[ids[i]].key !== key0) cpuSnap[ids[i]] = { key: key0, at: now + wait(1500, 3500) };
+      if (p && !p.ready && now >= cpuSnap[ids[i]].at){ cpuDo(ids[i], { type:'ready' }); return; }
+    }
+    return;
+  }
+  // 1) 渡すカード選び  2) 同じ数字を出す
+  var top = 0;
+  S.log.forEach(function(e){ if (e.discard) top = e.seq; });
+  var snapPending = {};
+  for (i = 0; i < ids.length; i++){
+    id = ids[i]; v = game.viewFor(id);
+    var L = BOT.LEVELS[bots[id].level], sn = cpuSnap[id], key = S.round + ':' + top;
+    if (!sn || sn.key !== key) sn = cpuSnap[id] = { key: key, at: now + wait(L.react[0], L.react[1]), go: Math.random() < L.snap };
+    if (v.pendingGive){
+      if (!sn.give){ sn.give = true; sn.at = now + wait(900, 1500); }
+      if (now >= sn.at){ sn.give = false; sn.at = now + wait(900, 1500); cpuDo(id, BOT.giveAction(bots[id], v)); return; }
+      snapPending[id] = true; continue;
+    }
+    var a = sn.go ? BOT.snapAction(bots[id], v) : null;
+    if (!a) continue;
+    if (now >= sn.at){ sn.at = now + wait(1000, 1600); cpuDo(id, a); return; }
+    snapPending[id] = true;
+  }
+  // 3) 自分の番の操作
+  var t = S.turn;
+  if (!t || !bots[t.pid]) return;
+  var tk = [S.round, S.seq, t.pid, t.step, t.ability ? t.ability.stage : ''].join('|');
+  if (cpuTurn.key !== tk){
+    var w = t.step === 'draw' ? [1100, 1600] : t.step === 'decide' ? [1700, 2600] : t.step === 'end' ? [1500, 2100] : t.ability.stage === 'pick' ? [1200, 1800] : [1700, 2400];
+    cpuTurn = { key: tk, at: now + wait(w[0], w[1]) };
+    return;
+  }
+  if (now < cpuTurn.at || (t.step === 'end' && snapPending[t.pid])) return;
+  cpuDo(t.pid, BOT.turnAction(bots[t.pid], game.viewFor(t.pid)));
+}
+function startSolo(n, level){
+  role = 'host'; solo = true; roomCode = null; ui.status = '';
+  game = C.createGame({ hostId: myId, maxPlayers: 4 });
+  game.addPlayer(myId, myName);
+  for (var i = 0; i < n; i++) addCpu(level);
+  game.dispatch(myId, { type:'start' });
+  broadcast();
+}
+function resumeSolo(sv){
+  role = 'host'; solo = true; roomCode = null; ui.status = '';
+  game = C.createGame({ state: sv.state, maxPlayers: 4 });
+  restoreBots(sv.bots);
+  broadcast();
+}
+
+// ---------- チュートリアル（配る札と相手の動きを決めた練習。判定は本番と同じエンジン） ----------
+var tut = null, tutTimer = null, TUT_OP = 'cpu-1-tutor';
+var DRAW = '山札から引く', END = 'ターン終了', SNAP = '同じ数字を出す', USE = '捨てて能力を使う';
+function tStep(){ return view.turn ? view.turn.step : ''; }
+function tStage(){ return view.turn ? view.turn.abilityStage : ''; }
+function tHas(who, i){ return !!P(who === 'me' ? myId : TUT_OP).slots[i]; }
+function drawS(t){ return { t: t, b: DRAW, until: function(){ return tStep() === 'decide'; } }; }
+function endS(t, memo){ return { t: t, b: END, memo: memo, until: function(){ return view.turn.pid !== myId; } }; }
+function snapS(t, b){ return { t: t, b: b || SNAP, until: function(){ return ui.mode === 'snap'; } }; }
+function hitS(t, who, i){ return { t: t, c: [[who, i]], until: function(){ return !tHas(who, i); } }; }
+function useS(t){ return { t: t, b: USE, until: function(){ return tStage() === 'pick'; } }; }
+// 札は「マーク＋数字」。並びは 左上・右上・左下・右下
+var LESSONS = [
+  { title:'目標と、最初の2枚', peek:true, me:['D10','C6','H4','S9'], op:['C7','H8','S1','C11'], deck:[], steps:[
+    { t:'カードの合計点を、いちばん**小さく**した人の勝ちです。1人4枚、伏せて配られます。' },
+    { t:'点数は数字のまま（A=1、J=11、Q=12、K=13）。ジョーカーは**0点**、♠Kだけは**−1点**です。' },
+    { t:'見られるのは**手前の2枚**だけ、しかも**最初の1回だけ**。4と9ですね。覚えたら押そう。', b:'覚えた', memo:['H4','S9'], until:function(){ return !view.initialPeek; } },
+    { t:'もう見えません。ここからは記憶の勝負！ 練習中だけ、覚えたカードを**📝メモ**で表示します（本番では出ません）。' }
+  ]},
+  { title:'引いて、交換するか捨てる', first:'me', me:['D10','C6','H4','S9'], op:['C7','H8','S1','C11'], deck:['D2','D3','C5'], memo:['H4','S9'], steps:[
+    drawS('あなたの番です。まず山札から1枚引こう。'),
+    { t:'**2**が来た！ 覚えている**9**と取り替えれば、合計が7点減ります。', b:'自分のカードと交換', until:function(){ return ui.mode === 'swapDrawn'; } },
+    { t:'**右下の9**をタップ。', c:[['me',3]], memo:['D2'], until:function(){ return tStep() === 'end'; } },
+    endS('9は捨て場へ行き、右下は2になりました。番を終えよう。'),
+    { t:'相手の番です。何をしているか見ていよう。', cpu:['draw','discardDrawn','endTurn'] },
+    drawS('もう一度あなたの番。1枚引こう。'),
+    { t:'今度は**5**。手前の4や2と交換すると、点が増えて損です。こんなときは**そのまま捨てる**。', b:'捨てる', until:function(){ return tStep() === 'end'; } },
+    { t:'これが基本の流れ。**引く → 交換するか捨てる → 番を終える**、だけです。' }
+  ]},
+  { title:'同じ数字を出す：自分のカード', first:'op', me:['D10','C6','H4','S4'], op:['C7','H8','S1','C11'], deck:['D4'], memo:['H4','S4'], steps:[
+    { t:'一番の見せ場です。捨て場と**同じ数字**のカードは、**自分の番でなくても**出して減らせます。今、手前の2枚は**4と4**です。' },
+    { t:'相手が何を捨てるか、よく見て…', cpu:['draw','discardDrawn'] },
+    snapS('**4が出た！** 相手の番だけど、今すぐ出せます。赤いボタンを押そう。'),
+    hitS('**左下の4**をタップ。', 'me', 2),
+    snapS('成功！ カードが1枚減りました。最初に出せた人は**続けて何枚でも**出せます。もう1枚の4も出そう。', '続けて出す'),
+    hitS('**右下の4**をタップ。', 'me', 3),
+    { t:'一気に2枚、8点減りました！ 本番は**早い者勝ち**。次の人がカードを捨てるか交換するまで出せます。' }
+  ]},
+  { title:'同じ数字を出す：相手のカード', first:'me', me:['D10','C6','H2','S12'], op:['C7','S5','S1','C11'], deck:['D7','H5'], memo:['H2','S12'], steps:[
+    drawS('同じ数字は、**相手のカード**からも出せます。まず相手のカードを知ろう。1枚引いて。'),
+    useS('**7**が来た！ 7〜Kは、引いてそのまま捨てると**能力**が使えます。7は「相手のカードを1枚見る」。'),
+    { t:'相手の**右上**を見てみよう。タップ！', c:[['op',1]], until:function(){ return tStage() === 'seen'; } },
+    { t:'相手の右上は**5**。これはチャンス！ 覚えておこう。', b:'覚えた', memo:['S5'], until:function(){ return tStep() === 'end'; } },
+    endS('番を終えて、5が捨てられるのを待とう。'),
+    { t:'相手の番です…', cpu:['draw','discardDrawn'] },
+    snapS('**5が出た！** 相手の右上も5のはず。急いで！'),
+    hitS('**相手の右上**をタップ。', 'op', 1),
+    { t:'成功！ 相手のカードで成功すると、**自分のカードを1枚押し付けられます**。いちばん大きい**右下のQ（12点）**を渡そう。', c:[['me',3]], until:function(){ return !view.pendingGive; } },
+    { t:'自分は12点減り、相手は5の代わりにQ（12点）を持つことに。とても強い技です！' }
+  ]},
+  { title:'間違えて出したとき', first:'op', me:['D10','C6','H3','S8'], op:['C7','S5','S1','C11'], deck:['D2'], memo:['H3','S8'], steps:[
+    { t:'違う数字を出すとどうなる？ 今回は**わざと間違えて**みよう。' },
+    { t:'相手の番です…', cpu:['draw','discardDrawn'] },
+    snapS('2が出ました。2は持っていないけど、押してみよう。'),
+    { t:'まず自分の**左下の3**をタップ。', c:[['me',2]], until:function(){ return !!ui.flashes[key(myId, 2)]; } },
+    snapS('自分のカードなら、全員に見られて**元に戻る**だけ。次は相手のカードで間違えてみよう。もう一度ボタンを押して。'),
+    hitS('相手の**左上**をタップ。', 'op', 0),
+    { t:'相手のカードで間違えると、そのカードを**引き取ります**。5枚に増えてしまいました。相手のカードは、自信があるときだけ！' }
+  ]},
+  { title:'能力で見る・交換する', first:'me', me:['H11','C2','H3','S8'], op:['D1','S5','D6','C7'], deck:['C9','H4','C13'], memo:['H3','S8'], steps:[
+    drawS('7〜Kの能力を使ってみよう。1枚引いて。'),
+    useS('**9**は「自分のカードを1枚見る」。捨てて能力を使おう。'),
+    { t:'まだ知らない**左上**を見てみよう。', c:[['me',0]], until:function(){ return tStage() === 'seen'; } },
+    { t:'うわ、**J（11点）**でした。早く手放したい！', b:'覚えた', memo:['H11'], until:function(){ return tStep() === 'end'; } },
+    endS('番を終えよう。'),
+    { t:'相手の番です…', cpu:['draw','discardDrawn','endTurn'] },
+    drawS('あなたの番。1枚引こう。'),
+    useS('**K**が来た！ Kは「相手と自分のカードを1枚ずつ見て、交換してもよい」。13点もあるので、捨てて能力を使おう。'),
+    { t:'**相手の左上**と**自分の左上（J）**を、1枚ずつタップ。', c:[['op',0],['me',0]], until:function(){ return tStage() === 'swapChoice'; } },
+    { t:'相手は**A（1点）**、自分はJ（11点）。もちろん交換！', b:'見た2枚をそのまま交換', memo:['D1'], until:function(){ return tStep() === 'end'; } },
+    { t:'10点も減りました！ 能力のまとめ：\n**7・8** 相手のを見る／**9・10** 自分のを見る\n**J** 相手の1枚を見て交換できる\n**Q** 自分の1枚を見て交換できる\n**K** 両方見て交換できる' }
+  ]},
+  { title:'Caboを宣言して勝つ', first:'me', me:['D1',null,'H3',null], op:['S5','D6','C7','H8'], deck:['C4','H2'], memo:['D1','H3'], steps:[
+    drawS('手元はAと3の2枚で、合計**4点**。かなり小さい！ まず1枚引こう。'),
+    { t:'4はいらないので、そのまま捨てよう。', b:'捨てる', until:function(){ return tStep() === 'end'; } },
+    { t:'「自分がいちばん小さい」と思ったら、番の終わりに**Cabo**を宣言します。押してみよう！', b:'Caboを宣言', until:function(){ return !!view.caboBy; } },
+    { t:'宣言すると、ほかの人は**あと1回ずつ**遊んで終わりです。宣言した人のカードも、交換や押し付けをされることがあります。', cpu:['draw',{ type:'swapDrawn', slot:3 },'endTurn'] },
+    { t:'', last:true }
+  ]}
+];
+function tutDone(){ var d = store.get('cabo_tut'); return Array.isArray(d) ? d : (tutMem || []); }
+var tutMem = [];
+function startTutorial(n){
+  var L = LESSONS[n];
+  if (!tut){
+    role = 'host'; solo = true; roomCode = null; ui.status = ''; view = null; ui.lastSeq = 0;
+    if (!myName) myName = cleanName('');
+    game = C.createGame({ hostId: myId, maxPlayers: 2 });
+    game.addPlayer(myId, myName); game.addPlayer(TUT_OP, 'ハル');
+  }
+  clearInterval(tutTimer);
+  tut = { n: n, i: 0, memo: {}, cpu: 0, at: 0 };
+  document.body.classList.add('tut');
+  ui.tutOpen = ui.menuOpen = false; ui.ask = null; ui.caboFlash = null; ui.mode = null; ui.picks = [];
+  ui.flashes = {}; ui.glows = {}; ui.links = []; ui.resultsClosed = false;
+  var S = game.state();
+  if (S.phase !== 'lobby') game.dispatch(myId, { type:'toLobby' });
+  game.dispatch(myId, { type:'start' });
+  var all = S.deck.slice();
+  S.players.forEach(function(p){ all = all.concat(p.slots); });
+  function take(code){
+    if (!code) return null;
+    for (var i = 0; i < all.length; i++) if (all[i].s + all[i].r === code) return all.splice(i, 1)[0];
+  }
+  var me = S.players[0], op = S.players[1];
+  me.slots = L.me.map(take); op.slots = L.op.map(take);
+  var draws = L.deck.map(take);
+  S.deck = all.concat(draws.reverse());
+  [me, op].forEach(function(p){ p.initSeen = [2, 3].map(function(i){ return p.slots[i] ? p.slots[i].id : -1; }); });
+  op.ready = true;
+  if (!L.peek){
+    me.ready = true; S.phase = 'play';
+    S.turn = { pid: L.first === 'me' ? myId : TUT_OP, step:'draw', drawn:null, ability:null };
+  }
+  (L.memo || []).forEach(function(c){ tut.memo[c] = 1; });
+  ui.lastTurnPid = S.turn ? S.turn.pid : null;
+  broadcast();
+  window.scrollTo(0, 0);
+  tutTimer = setInterval(tutTick, Math.max(20, 120 / SPEED));
+}
+function stopTutorial(){ clearInterval(tutTimer); tutTimer = null; tut = null; document.body.classList.remove('tut'); }
+function tutStep(){ return tut && LESSONS[tut.n].steps[tut.i]; }
+function tutNext(){
+  var st = tutStep();
+  (st.memo || []).forEach(function(c){ tut.memo[c] = 1; });
+  tut.i++; tut.cpu = 0; tut.at = Date.now() + 900 / SPEED;
+  if (tut.i >= LESSONS[tut.n].steps.length){ tutFinish(); startTutorial(tut.n + 1); return; }
+  if (tutStep().last) tutFinish();
+  render();
+}
+function tutFinish(){ var d = tutDone().slice(); if (d.indexOf(tut.n) < 0) d.push(tut.n); tutMem = d; store.set('cabo_tut', d); }
+function tutTick(){
+  var st = tutStep(), now = Date.now();
+  if (!st || !view || ui.menuOpen || ui.rulesOpen || ui.ask) return;
+  if (st.until){ if (st.until()) tutNext(); return; }
+  if (!st.cpu || now < tut.at || (ui.caboFlash && ui.caboFlash.until > now)) return;
+  if (tut.cpu >= st.cpu.length){ tutNext(); return; }
+  var a = st.cpu[tut.cpu++];
+  tut.at = now + 1400 / SPEED;
+  game.dispatch(TUT_OP, typeof a === 'string' ? { type: a } : a);
+  broadcast();
+}
+function tutAllows(pid, slot){
+  var st = tutStep();
+  return !!(st && st.c && st.c.some(function(x){ return (x[0] === 'me' ? myId : TUT_OP) === pid && x[1] === slot; }));
+}
+function tutMemo(pid, slot){
+  var p = game.players().filter(function(q){ return q.id === pid; })[0], c = p && p.slots[slot];
+  return c && tut.memo[c.s + c.r] ? '📝' + C.rankLabel(c.r) : null;
+}
+function rich(text){ // **強調** と改行だけ
+  var m = h('div', { class:'msg' });
+  text.split('\n').forEach(function(line, i){
+    if (i) m.appendChild(h('br'));
+    line.split('**').forEach(function(s, j){ if (s) m.appendChild(j % 2 ? b(s) : document.createTextNode(s)); });
+  });
+  return m;
+}
+// 本番の操作ボタンを残したまま、説明を差し込む
+function tutDecorate(wrap){
+  var st = tutStep(), box = wrap.querySelector('.action'); if (!st || !box) return;
+  [].forEach.call(box.querySelectorAll('.msg,.sub'), function(e){ e.remove(); });
+  var hit = function(e){ return !!st.b && e.textContent.indexOf(st.b) >= 0; };
+  [].forEach.call(wrap.querySelectorAll('.action button, .snapbtn'), function(e){
+    if (hit(e)) e.classList.add('hint');
+    else if (e.classList.contains('on')) e.style.pointerEvents = 'none';
+    else e.disabled = true;
+  });
+  var sb = wrap.querySelector('.snapbar');
+  if (sb && !sb.querySelector('.hint,.on')) sb.remove();
+  var L = LESSONS[tut.n], lastStep = tut.i === L.steps.length - 1;
+  if (!st.b && !st.c) [].forEach.call(box.querySelectorAll('button'), function(e){ e.remove(); });
+  box.insertBefore(rich(st.t), box.firstChild);
+  if (!st.until && !st.cpu && !st.last) box.appendChild(h('button', { class:'btn primary wide', onclick: tutNext, text: lastStep ? '次の練習へ' : 'つぎへ' }));
+  box.classList.add('coach'); box.setAttribute('aria-live', 'polite');
+}
+function renderTutResult(){
+  tutFinish();
+  function go(f){ return function(){ f(); }; }
+  return h('div', { class:'overlay' }, h('div', { class:'sheet' },
+    h('h2', { text:'あなたの勝ち！' }),
+    h('div', { class:'res' }, view.results.list.map(function(x){
+      return h('div', { class:'r' + (x.win ? ' win' : '') },
+        h('div', { class:'head' }, x.win ? h('span', { text:'👑' }) : null, h('span', { text: x.id === myId ? 'あなた' : x.name }), h('span', { class:'tot', text: x.total + '点' })),
+        h('div', { class:'cards' }, x.cards.map(function(c){ return cardFace(c, ''); })));
+    })),
+    h('p', { text:'これで全部です。まずは「よわい」CPUで、記憶だけを頼りに遊んでみよう！' }),
+    h('div', { class:'menu-list' },
+      h('button', { class:'btn primary wide', onclick: go(function(){ leave(''); startSolo(1, 1); }), text:'CPU（よわい）と対戦する' }),
+      h('button', { class:'btn wide', onclick: go(function(){ ui.tutOpen = true; render(); }), text:'もう一度練習する' }),
+      h('button', { class:'btn wide', onclick: go(function(){ leave(''); }), text:'ホームに戻る' }))
+  ));
+}
+function renderTutList(){
+  var d = tutDone();
+  function close(){ ui.tutOpen = false; render(); }
+  return h('div', { class:'overlay', style:'z-index:42', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
+    h('div', { class:'sheet' },
+      h('h2', { text:'遊び方の練習' }),
+      h('p', { class:'note', style:'margin:0 0 12px', text:'上から順に進みます。やりたい練習だけ選んでもOK。' }),
+      h('div', { class:'menu-list' }, LESSONS.map(function(L, i){
+        return h('button', { class:'btn wide lesson' + (tut && tut.n === i ? ' primary' : ''), onclick: function(){ startTutorial(i); } },
+          h('span', { text: (i + 1) + '. ' + L.title }), d.indexOf(i) >= 0 ? h('span', { class:'ok', text:'✓ 済み' }) : null);
+      }), h('button', { class:'btn wide', onclick: close, text:'閉じる' }))
+    ));
 }
 
 // ---------- ゲスト ----------
@@ -906,9 +1410,11 @@ function scheduleReconnect(ms){
 function leave(msg){
   try{ if (peer) peer.destroy(); }catch(e){}
   peer = null; hostConn = null; role = null; game = null; view = null; conns = {};
+  solo = false; stopCpuLoop(); stopTutorial(); ui.tutOpen = false;
+  ui.ask = null; ui.mode = null; ui.picks = []; ui.caboFlash = null; ui.lastTurnPid = null;
   ui.menuOpen = false; ui.links = []; ui.lastSeq = 0; ui.flashes = {}; ui.glows = {};
   clearTimeout(reconnectTimer); reconnectTimer = null;
-  history.replaceState(null, '', location.pathname + (LOCAL ? '?local=1' : ''));
+  try{ history.replaceState(null, '', location.pathname + (LOCAL ? '?local=1' : '')); }catch(e){}
   ui.status = msg || '';
   render();
 }
@@ -1050,6 +1556,8 @@ function render(){
   else app.appendChild(renderGame());
   if (ui.rulesOpen) app.appendChild(renderRules());
   if (ui.menuOpen && role && view) app.appendChild(renderMenu());
+  if (ui.tutOpen) app.appendChild(renderTutList());
+  if (ui.ask) app.appendChild(renderAsk());
   window.scrollTo(0, y);
   drawLinks();
 }
@@ -1098,6 +1606,33 @@ function renderHome(){
     if (!nameIn.value.trim()){ toast('名前を入れてください'); nameIn.focus(); return null; }
     myName = n; store.set('cabo_name', n); return n;
   }
+  var savedSolo = store.get('cabo_solo');
+  var canSolo = savedSolo && savedSolo.state && (savedSolo.state.phase === 'play' || savedSolo.state.phase === 'peek') &&
+    savedSolo.state.hostId === myId && Date.now() - savedSolo.t < 7*24*3600*1000;
+  var opt = store.get('cabo_cpu') || { n: 2, level: 2 };
+  function seg(label, items, k){
+    var row = h('div', { class:'seg', role:'group', 'aria-label': label }, items.map(function(x){
+      return h('button', { class:'btn' + (opt[k] === x[0] ? ' on' : ''), 'aria-pressed': String(opt[k] === x[0]), onclick: function(e){
+        opt[k] = x[0]; store.set('cabo_cpu', opt);
+        [].forEach.call(row.children, function(c){ var on = c === e.currentTarget; c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on)); });
+      }, text: x[1] });
+    }));
+    return h('div', null, h('span', { class:'f note', style:'display:block;margin-bottom:6px', text: label }), row);
+  }
+  function soloName(){ myName = cleanName(nameIn.value); if (nameIn.value.trim()) store.set('cabo_name', myName); }
+  var soloBox = h('div', { class:'box' },
+    h('h2', { text:'1人で遊ぶ（CPU対戦）' }),
+    seg('CPUの人数', [[1,'1人'],[2,'2人'],[3,'3人']], 'n'),
+    seg('CPUの強さ', [[1,'よわい'],[2,'ふつう'],[3,'つよい']], 'level'),
+    h('button', { class: codeFromUrl || !tutDone().length ? 'btn wide' : 'btn primary wide', onclick: function(){ soloName(); keepAwake(); startSolo(opt.n, opt.level); }, text:'CPUと対戦する' }),
+    canSolo ? h('button', { class:'btn wide', style:'margin-top:8px', onclick: function(){ soloName(); keepAwake(); resumeSolo(savedSolo); }, text:'前の対戦の続きから' }) : null
+  );
+  function openTut(){ soloName(); ui.tutOpen = true; render(); }
+  var tutBox = h('div', { class:'box' },
+    h('h2', { text:'はじめての人へ' }),
+    h('p', { class:'note', style:'margin:0 0 10px', text:'実際の画面でカードを動かしながら、7つの短い練習でルールを覚えられます。' }),
+    h('button', { class:'btn wide' + (tutDone().length || codeFromUrl ? '' : ' primary'), onclick: openTut, text:'遊び方を練習する' })
+  );
   function join(){
     if (!takeName()) return;
     var c = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1105,20 +1640,21 @@ function renderHome(){
     keepAwake(); startGuest(c);
   }
   var joinBox = h('div', { class:'box' },
-    h('h2', { text: '部屋に入る' }),
+    h('h2', { text: '友達と遊ぶ：部屋に入る' }),
     h('label', { class:'f', text:'部屋コード（ホストの画面に出ている4文字）' }),
     codeIn,
     h('div', { style:'height:10px' }),
-    h('button', { class:'btn primary wide', onclick: join, text:'参加する' })
+    h('button', { class: codeFromUrl ? 'btn primary wide' : 'btn wide', onclick: join, text:'参加する' })
   );
   var hostBox = h('div', { class:'box' },
-    h('h2', { text:'部屋を作る（ホスト）' }),
+    h('h2', { text:'友達と遊ぶ：部屋を作る（ホスト）' }),
     h('p', { class:'note', style:'margin:0 0 10px', text:'ホストのスマホがゲームの進行役になります。遊んでいる間はこの画面を開いたままにしてください。' }),
-    h('button', { class: codeFromUrl ? 'btn wide' : 'btn primary wide', onclick: function(){ if (!takeName()) return; keepAwake(); startHost(genCode(), false); }, text:'新しい部屋を作る' }),
+    h('button', { class:'btn wide', onclick: function(){ if (!takeName()) return; keepAwake(); startHost(genCode(), false); }, text:'新しい部屋を作る' }),
     canResume ? h('button', { class:'btn wide', style:'margin-top:8px', onclick: function(){
       if (!takeName()) return; keepAwake();
       game = C.createGame({ state: savedHost.state, maxPlayers: 4 });
-      game.players().forEach(function(p){ if (p.id !== myId) p.connected = false; });
+      game.players().forEach(function(p){ if (p.id !== myId && !isCpu(p.id)) p.connected = false; });
+      restoreBots(savedHost.bots);
       startHost(savedHost.code, true);
     }, text:'前の部屋（' + savedHost.code + '）を再開する' }) : null
   );
@@ -1126,12 +1662,14 @@ function renderHome(){
     h('h1', { class:'logo' }, 'Cabo', h('small', { text:'みんなのスマホで遊ぶトランプ' })),
     h('div', { class:'suits' }, '♠', h('b', { text:'♥' }), '♣', h('b', { text:'♦' })),
     h('div', { class:'box' }, h('label', { class:'f', text:'あなたの名前' }), nameIn),
-    codeFromUrl ? joinBox : hostBox,
-    h('div', { class:'sep', text:'または' }),
+    codeFromUrl ? joinBox : tutBox,
+    codeFromUrl ? tutBox : soloBox,
+    codeFromUrl ? h('div', { class:'sep', text:'または' }) : hostBox,
     codeFromUrl ? hostBox : joinBox,
+    codeFromUrl ? soloBox : null,
     h('div', { id:'status', class:'status', text: ui.status }),
     h('button', { class:'btn', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
-    h('p', { class:'note', text:'アカウント登録は不要です。全員が同じWi‑Fiにつながっていると安定します。' })
+    h('p', { class:'note', text:'アカウント登録は不要です。友達と遊ぶときは、全員が同じWi‑Fiにつながっていると安定します。' })
   );
 }
 function renderConnecting(){
@@ -1155,7 +1693,9 @@ function renderLobby(){
     return h('li', null,
       h('span', { text: p.name }),
       p.id === view.hostId ? h('span', { class:'tag gold', text:'ホスト' }) : null,
-      p.id === myId ? h('span', { class:'tag', text:'あなた' }) : null
+      p.id === myId ? h('span', { class:'tag', text:'あなた' }) : null,
+      isCpu(p.id) ? h('span', { class:'tag', text:'CPU・' + BOT.LEVELS[cpuLevel(p.id)].name }) : null,
+      isHost && isCpu(p.id) ? h('button', { class:'btn mini', 'aria-label': p.name + 'を外す', onclick: function(){ removeCpu(p.id); }, text:'外す' }) : null
     );
   }));
   var n = view.players.length;
@@ -1174,6 +1714,10 @@ function renderLobby(){
     h('div', { class:'box' },
       h('h2', { text:'参加者（' + n + ' / ' + view.maxPlayers + '人）' }),
       list,
+      isHost && n < view.maxPlayers ? h('div', null,
+        h('p', { class:'note', style:'margin:12px 0 6px', text:'人数が足りないときは、CPUを入れられます。' }),
+        h('div', { class:'row' }, [1,2,3].map(function(l){ return h('button', { class:'btn mini', onclick: function(){ addCpu(l); broadcast(); }, text:'＋' + BOT.LEVELS[l].name }); }))
+      ) : null,
       h('div', { style:'height:12px' }),
       isHost
         ? h('button', { class:'btn primary wide', disabled: n < view.minPlayers, onclick: function(){ act({ type:'start' }); }, text: n < view.minPlayers ? 'あと' + (view.minPlayers - n) + '人で開始できます' : 'ゲーム開始' })
@@ -1183,8 +1727,8 @@ function renderLobby(){
     h('div', { class:'row' },
       h('button', { class:'btn', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルール' }),
       role === 'host'
-        ? h('button', { class:'btn', onclick: function(){ if (confirm('部屋を解散しますか？ 参加者全員が退出します。')) disband(); }, text:'部屋を解散' })
-        : h('button', { class:'btn', onclick: function(){ if (confirm('部屋から抜けますか？')) guestLeave(); }, text:'退出' })
+        ? h('button', { class:'btn', onclick: function(){ ask('部屋を解散しますか？ 参加者全員が退出します。', '解散する', function(){ disband(); }); }, text:'部屋を解散' })
+        : h('button', { class:'btn', onclick: function(){ ask('部屋から抜けますか？', '抜ける', function(){ guestLeave(); }); }, text:'退出' })
     )
   );
 }
@@ -1228,6 +1772,7 @@ function validateMode(){
 function canTarget(pid, slot){
   var mine = pid === myId, m = ui.mode;
   var p = P(pid); if (!p) return false;
+  if (tut && !tutAllows(pid, slot)) return false;
   if (!p.slots[slot]){
     // カードが0枚の人には、11〜13で押し付けができる
     var none = !p.slots.some(Boolean);
@@ -1303,11 +1848,13 @@ function renderSlot(p, i){
     if (!p.ready && p.id !== myId){ cls.push('peeking'); markText = '👁'; }
     else if (p.ready) markText = '見た';
   } else if (has === 2 && !face) markText = '見た';
+  var memo = tut && !face ? tutMemo(p.id, i) : null;
+  if (memo) markText = memo;
   var target = canTarget(p.id, i);
   if (target) cls.push('target');
   if (ui.picks.some(function(x){ return x.pid === p.id && x.slot === i; })) cls.push('picked');
   var el = face ? cardFace(face, cls.join(' ')) : cardBack(cls.join(' '));
-  if (markText) el.appendChild(h('span', { class:'mark', text: markText }));
+  if (markText) el.appendChild(h('span', { class:'mark' + (memo ? ' memo' : ''), text: markText }));
   if (target) el.addEventListener('click', function(){ onCardTap(p.id, i); });
   return el;
 }
@@ -1342,6 +1889,7 @@ function playerBadges(p){
   var out = [];
   if (view.turn && view.turn.pid === p.id) out.push(h('span', { class:'badge', text:'番' }));
   if (view.caboBy === p.id) out.push(h('span', { class:'badge cabo', text:'CABO' }));
+  if (isCpu(p.id)) out.push(h('span', { class:'badge cpu', text:'CPU' }));
   if (!p.connected) out.push(h('span', { class:'badge off', text:'切断' }));
   if (view.phase === 'peek' && p.ready) out.push(h('span', { class:'badge', text:'OK' }));
   return out;
@@ -1356,15 +1904,15 @@ function renderGame(){
 
   var top = h('div', { class:'top' },
     h('span', { class:'brand', text:'Cabo' }),
-    h('span', { class:'chip', text:'部屋 ' + roomCode }),
-    h('span', { class:'chip', text:'第' + v.round + 'ラウンド' }),
+    h('span', { class:'chip', text: tut ? '練習 ' + (tut.n + 1) + '/' + LESSONS.length : solo ? 'CPU対戦' : '部屋 ' + roomCode }),
+    tut ? null : h('span', { class:'chip', text:'第' + v.round + 'ラウンド' }),
     h('span', { class:'chip link', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルール' }),
     h('span', { class:'chip link', onclick: function(){ ui.menuOpen = true; render(); }, text:'メニュー' })
   );
 
   var banners = [];
   if (role === 'guest' && !(hostConn && hostConn.open)) banners.push(h('div', { class:'banner off', text:'ホストとの接続が切れています。再接続中…' }));
-  if (v.caboBy && v.phase === 'play') banners.push(h('div', { class:'banner', text: nameOf(v.caboBy) + 'がCaboを宣言！ ' + (v.caboBy === myId ? 'みんながあと1回ずつ遊んだら終了です' : 'あなたもあと1回です') }));
+  if (v.caboBy && v.phase === 'play') banners.push(h('div', { class:'banner', text: nameOf(v.caboBy) + 'がCaboを宣言！ ' + (v.caboBy === myId ? 'ほかの人があと1回ずつ遊んだら終了です' : 'あなたもあと1回です') }));
 
   var opps = h('div', { class:'opps', style:'grid-template-columns:repeat(' + Math.max(1, others.length) + ',minmax(0,1fr))' },
     others.map(function(p){
@@ -1411,13 +1959,15 @@ function renderGame(){
   );
   if (ui.logOpen) setTimeout(function(){ logEl.scrollTop = logEl.scrollHeight; }, 0);
 
-  var wrap = h('div', null, top, banners, opps, centerEl, snapEl, mine, renderAction(), logEl);
+  var title = tut ? h('div', { class:'peekcap', style:'text-align:center;font-size:13px;margin-bottom:6px', text: LESSONS[tut.n].title }) : null;
+  var wrap = h('div', null, top, title, banners, opps, centerEl, snapEl, mine, renderAction(), tut ? null : logEl);
+  if (tut) tutDecorate(wrap);
   if (v.caboBy && v.phase === 'play') wrap.appendChild(h('div', { class:'cabo-frame' }));
   if (ui.caboFlash && ui.caboFlash.until > Date.now()) wrap.appendChild(h('div', { class:'cabo-flash' },
     h('div', { class:'cabo-big', text:'CABO!' }),
     h('div', { class:'cabo-sub', text: nameOf(v.caboBy) + 'が宣言しました' }),
     h('div', { class:'cabo-sub2', text: v.caboBy === myId ? 'ほかの人があと1回ずつ遊んだら終了' : 'あなたもあと1回で終了です' })));
-  if (v.phase === 'end' && !ui.resultsClosed) wrap.appendChild(renderResults());
+  if (v.phase === 'end' && !ui.resultsClosed) wrap.appendChild(tut ? renderTutResult() : renderResults());
   return wrap;
 }
 
@@ -1470,7 +2020,7 @@ function renderAction(){
     var tp = P(t.pid);
     add(msg(b(tp ? tp.name : '?'), 'の番：' + stepText(t)));
     if (tp && !tp.connected && role === 'host')
-      add(h('button', { class:'btn danger wide', onclick: function(){ if (confirm(tp.name + 'の番を飛ばしますか？')) act({ type:'skipTurn' }); }, text: tp.name + 'の番を飛ばす（切断中）' }));
+      add(h('button', { class:'btn danger wide', onclick: function(){ ask(tp.name + 'の番を飛ばしますか？', '飛ばす', function(){ act({ type:'skipTurn' }); }); }, text: tp.name + 'の番を飛ばす（切断中）' }));
     return box;
   }
 
@@ -1528,7 +2078,7 @@ function renderAction(){
     add(msg('ターンを終えます。自分の合計に自信があれば', b('Cabo'), 'を宣言できます。'));
     add(btns(
       h('button', { class:'btn primary', onclick: function(){ act({ type:'endTurn' }); }, text:'ターン終了' }),
-      !v.caboBy ? h('button', { class:'btn cabo', onclick: function(){ if (confirm('Caboを宣言しますか？ ほかの人があと1回ずつ遊んだら終了です。')) act({ type:'endTurn', cabo: true }); }, text:'Caboを宣言！' }) : null
+      !v.caboBy ? h('button', { class:'btn cabo', onclick: function(){ ask('Caboを宣言しますか？ ほかの人があと1回ずつ遊んだら終了です。', '宣言する', function(){ act({ type:'endTurn', cabo: true }); }); }, text:'Caboを宣言！' }) : null
     ));
   }
   return box;
@@ -1562,6 +2112,7 @@ function renderResults(){
         h('button', { class:'btn', onclick: function(){ ui.resultsClosed = true; render(); }, text:'閉じる' }),
         role === 'host' ? h('button', { class:'btn primary', onclick: function(){ act({ type:'start' }); }, text:'もう一回' }) : null
       ),
+      solo ? h('button', { class:'btn wide', style:'margin-top:8px', onclick: function(){ store.del('cabo_solo'); leave(''); }, text:'ホームに戻る' }) : null,
       role !== 'host' ? h('p', { class:'note', text:'ホストが「もう一回」を押すと次のラウンドが始まります。' }) : null
     )
   );
@@ -1571,17 +2122,25 @@ function renderMenu(){
   var isHost = role === 'host';
   function close(){ ui.menuOpen = false; render(); }
   var items = [];
-  if (isHost){
+  if (tut){
+    items.push(h('button', { class:'btn wide', onclick: function(){ startTutorial(tut.n); }, text:'この練習を最初から' }));
+    items.push(h('button', { class:'btn wide', onclick: function(){ ui.menuOpen = false; ui.tutOpen = true; render(); }, text:'別の練習を選ぶ' }));
+    items.push(h('button', { class:'btn wide', onclick: function(){ leave(''); }, text:'ホームに戻る' }));
+  } else if (solo){
+    items.push(h('button', { class:'btn wide', onclick: function(){ ask('今のゲームをやめて、最初から配り直しますか？', '配り直す', function(){ ui.menuOpen = false; act({ type:'restart' }); }); }, text:'ゲームをやり直す（配り直し）' }));
+    items.push(h('button', { class:'btn wide', onclick: function(){ leave(''); }, text:'ホームに戻る' }));
+    items.push(h('p', { class:'note', text:'途中のゲームは「前の対戦の続きから」で再開できます。人数や強さもホームで変えられます。' }));
+  } else if (isHost){
     if (view.phase !== 'lobby'){
-      items.push(h('button', { class:'btn wide', onclick: function(){ if (confirm('今のゲームをやめて、全員にカードを配り直しますか？')){ ui.menuOpen = false; act({ type:'restart' }); } }, text:'ゲームをやり直す（配り直し）' }));
+      items.push(h('button', { class:'btn wide', onclick: function(){ ask('今のゲームをやめて、全員にカードを配り直しますか？', '配り直す', function(){ ui.menuOpen = false; act({ type:'restart' }); }); }, text:'ゲームをやり直す（配り直し）' }));
       items.push(h('p', { class:'note', text:'同じメンバーで、最初から配り直します。' }));
-      items.push(h('button', { class:'btn wide', onclick: function(){ if (confirm('今のゲームをやめて、ロビー（参加者を待つ画面）に戻りますか？')){ ui.menuOpen = false; act({ type:'toLobby' }); } }, text:'ロビーに戻る' }));
+      items.push(h('button', { class:'btn wide', onclick: function(){ ask('今のゲームをやめて、ロビー（参加者を待つ画面）に戻りますか？', 'ロビーに戻る', function(){ ui.menuOpen = false; act({ type:'toLobby' }); }); }, text:'ロビーに戻る' }));
       items.push(h('p', { class:'note', text:'メンバーを入れ替えたいときに。新しい人はロビーで参加できます。' }));
     }
-    items.push(h('button', { class:'btn danger wide', onclick: function(){ if (confirm('部屋を解散しますか？ 参加者全員が退出します。')) disband(); }, text:'部屋を解散する' }));
+    items.push(h('button', { class:'btn danger wide', onclick: function(){ ask('部屋を解散しますか？ 参加者全員が退出します。', '解散する', function(){ disband(); }); }, text:'部屋を解散する' }));
   } else {
     items.push(h('button', { class:'btn danger wide', onclick: function(){
-      if (confirm('部屋を抜けますか？' + (view.phase === 'play' || view.phase === 'peek' ? ' あなたのカードは山札に戻され、ゲームはほかの人で続きます。' : ''))) guestLeave();
+      ask('部屋を抜けますか？' + (view.phase === 'play' || view.phase === 'peek' ? ' あなたのカードは山札に戻され、ゲームはほかの人で続きます。' : ''), '抜ける', function(){ guestLeave(); });
     }, text:'部屋を抜ける' }));
   }
   return h('div', { class:'overlay', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
@@ -1590,6 +2149,22 @@ function renderMenu(){
       h('div', { class:'menu-list' }, items,
         h('button', { class:'btn wide', onclick: function(){ ui.menuOpen = false; ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
         h('button', { class:'btn wide', onclick: close, text:'閉じる' }))
+    )
+  );
+}
+
+// 確認画面（ブラウザ標準の確認は、アプリ内の表示では止められることがあるため自前で出す）
+function ask(text, yes, fn){ ui.ask = { text: text, yes: yes, fn: fn }; render(); }
+function renderAsk(){
+  var q = ui.ask;
+  function close(){ ui.ask = null; render(); }
+  return h('div', { class:'overlay', style:'z-index:45', role:'dialog', 'aria-modal':'true', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
+    h('div', { class:'sheet' },
+      h('p', { style:'font-size:15px;margin:0 0 14px', text: q.text }),
+      h('div', { class:'row' },
+        h('button', { class:'btn', onclick: close, text:'やめる' }),
+        h('button', { class:'btn primary', onclick: function(){ ui.ask = null; q.fn(); render(); }, text: q.yes })
+      )
     )
   );
 }
@@ -1647,7 +2222,7 @@ document.addEventListener('visibilitychange', function(){
   if (role === 'host' && peer && peer.disconnected && !peer.destroyed){ try{ peer.reconnect(); }catch(e){} }
 });
 window.addEventListener('beforeunload', function(e){
-  if (role === 'host' && view && view.phase !== 'lobby' && view.phase !== 'end'){ e.preventDefault(); e.returnValue = ''; }
+  if (role === 'host' && !solo && view && view.phase !== 'lobby' && view.phase !== 'end'){ e.preventDefault(); e.returnValue = ''; }
 });
 
 // テスト用フック
