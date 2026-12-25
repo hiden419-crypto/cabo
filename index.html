@@ -187,6 +187,9 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .btn.lesson{justify-content:space-between;text-align:left}
 .lesson .ok{font-size:12px;color:var(--accent);flex:none}
 .lesson.primary .ok{color:inherit}
+.orderlist{list-style:none;margin:0;padding:0}
+.orderlist li{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.12);font-size:14px}
+.orderlist li span{flex:1;min-width:0}
 .badge.cpu{background:rgba(255,255,255,.2);color:var(--ink)}
 .seg{display:flex;gap:6px;margin-bottom:12px}
 .seg .btn{flex:1;padding:8px 6px}
@@ -1217,9 +1220,10 @@ var LESSONS = [
     { t:'相手の番です…', cpu:['draw','discardDrawn','endTurn'] },
     drawS('あなたの番。1枚引こう。'),
     useS('**K**が来た！ Kは「相手と自分のカードを1枚ずつ見て、交換してもよい」。13点もあるので、捨てて能力を使おう。'),
-    { t:'**相手の左上**と**自分の左上（J）**を、1枚ずつタップ。', c:[['op',0],['me',0]], until:function(){ return tStage() === 'swapChoice'; } },
-    { t:'相手は**A（1点）**、自分はJ（11点）。もちろん交換！', b:'見た2枚をそのまま交換', memo:['D1'], until:function(){ return tStep() === 'end'; } },
-    { t:'10点も減りました！ 能力のまとめ：\n**7・8** 相手のを見る／**9・10** 自分のを見る\n**J** 相手の1枚を見て交換できる\n**Q** 自分の1枚を見て交換できる\n**K** 両方見て交換できる' }
+    { t:'自分のJはもう知っているので、見なくて大丈夫。**相手の左上**と、まだ知らない**自分の右上**を、1枚ずつタップ。', c:[['op',0],['me',1]], until:function(){ return tStage() === 'swapChoice'; } },
+    { t:'相手は**A（1点）**、自分の右上は**2**。2を渡すより、**J（11点）**を渡したい！ そんなときは「違うカード」を選ぼう。', b:'違うカードを交換', memo:['D1','C2'], until:function(){ return ui.mode === 'swapPick'; } },
+    { t:'**相手の左上（A）**と**自分の左上（J）**をタップ。', c:[['op',0],['me',0]], until:function(){ return tStep() === 'end'; } },
+    { t:'10点も減りました！ 見たカードをそのまま交換しても、交換しなくてもOKです。まとめ：\n**7・8** 相手のを見る／**9・10** 自分のを見る\n**J** 相手の1枚を見て交換できる\n**Q** 自分の1枚を見て交換できる\n**K** 両方見て交換できる' }
   ]},
   { title:'Caboを宣言して勝つ', first:'me', me:['D1',null,'H3',null], op:['S5','D6','C7','H8'], deck:['C4','H2'], memo:['D1','H3'], steps:[
     drawS('手元はAと3の2枚で、合計**4点**。かなり小さい！ まず1枚引こう。'),
@@ -1559,6 +1563,7 @@ function render(){
   else app.appendChild(renderGame());
   if (ui.rulesOpen) app.appendChild(renderRules());
   if (ui.menuOpen && role && view) app.appendChild(renderMenu());
+  if (ui.orderOpen && !role) app.appendChild(renderOrder());
   if (ui.tutOpen) app.appendChild(renderTutList());
   if (ui.ask) app.appendChild(renderAsk());
   window.scrollTo(0, y);
@@ -1605,7 +1610,8 @@ function renderHome(){
   var codeFromUrl = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   var ownRoom = !!(savedHost && savedHost.code === codeFromUrl && savedHost.state && savedHost.state.hostId === myId);
   if (codeFromUrl.length !== 4 || ownRoom) codeFromUrl = '';
-  var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: たろう', value: myName || last.name || '' });
+  var nameIn = h('input', { class:'inp', maxlength:'12', placeholder:'例: たろう', value: ui.nameDraft != null ? ui.nameDraft : myName || last.name || '' });
+  nameIn.addEventListener('input', function(){ ui.nameDraft = nameIn.value; });
   var codeIn = h('input', { class:'inp code-inp', maxlength:'4', placeholder:'ABCD', autocapitalize:'characters', autocomplete:'off', enterkeyhint:'go', value: codeFromUrl });
   function normCode(){ return codeIn.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
   function onEnter(el, fn){ el.addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); fn(); } }); }
@@ -1685,16 +1691,45 @@ function renderHome(){
     h('button', { class:'btn', onclick: function(){ dropInvite(); ui.status = ''; render(); window.scrollTo(0, 0); }, text:'ホーム画面に戻る' })
   );
   var resumeFirst = ownRoom && canResume;
+  var parts = { tut: tutBox, solo: soloBox, host: hostBox, join: joinBox,
+    rules: h('button', { class:'btn wide', style:'margin-bottom:14px', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルールを見る' }) };
   return h('div', { class:'home' }, logo,
     h('div', { class:'box' }, h('label', { class:'f', text:'あなたの名前' }), nameIn),
     resumeFirst ? hostBox : null,
-    tutBox, soloBox,
-    resumeFirst ? null : hostBox,
-    joinBox,
+    homeOrder().map(function(k){ return k === 'host' && resumeFirst ? null : parts[k]; }),
     h('div', { id:'status', class:'status', text: ui.status }),
-    h('button', { class:'btn', onclick: function(){ ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
-    h('p', { class:'note', text:'アカウント登録は不要です。友達と遊ぶときは、全員が同じWi‑Fiにつながっていると安定します。' })
+    h('p', { class:'note', text:'アカウント登録は不要です。友達と遊ぶときは、全員が同じWi‑Fiにつながっていると安定します。' }),
+    h('button', { class:'btn wide', onclick: function(){ ui.orderOpen = true; render(); }, text:'並び順を変更' })
   );
+}
+// ホームの並び順（このスマホに保存）
+var HOME_ITEMS = { tut:'はじめての人へ（練習）', solo:'1人で遊ぶ（CPU対戦）', host:'部屋を作る（ホスト）', join:'部屋に入る', rules:'ルールを見る' };
+var orderMem = null;
+function homeOrder(){
+  var all = Object.keys(HOME_ITEMS), o = orderMem || store.get('cabo_order');
+  o = (Array.isArray(o) ? o : []).filter(function(k, i, a){ return all.indexOf(k) >= 0 && a.indexOf(k) === i; });
+  return o.concat(all.filter(function(k){ return o.indexOf(k) < 0; }));
+}
+function setOrder(o){ orderMem = o; store.set('cabo_order', o); render(); }
+function renderOrder(){
+  var o = homeOrder();
+  function close(){ ui.orderOpen = false; render(); }
+  function mover(i, d){
+    var k = o[i], id = 'mv-' + k + (d < 0 ? '-up' : '-down');
+    return h('button', { class:'btn mini', id: id, disabled: i + d < 0 || i + d >= o.length, 'aria-label': HOME_ITEMS[k] + (d < 0 ? 'を上へ' : 'を下へ'), onclick: function(){
+      var n = o.slice(); n.splice(i, 1); n.splice(i + d, 0, k); setOrder(n);
+      var e = document.getElementById(id); if (e && e.disabled) e = document.getElementById('mv-' + k + (d < 0 ? '-down' : '-up')); if (e) e.focus();
+    }, text: d < 0 ? '↑' : '↓' });
+  }
+  return h('div', { class:'overlay', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
+    h('div', { class:'sheet' },
+      h('h2', { text:'並び順を変更' }),
+      h('p', { class:'note', style:'margin:0 0 8px', text:'↑↓で動かせます。このスマホ（ブラウザ）に保存されます。' }),
+      h('ul', { class:'orderlist' }, o.map(function(k, i){ return h('li', null, h('span', { text: HOME_ITEMS[k] }), mover(i, -1), mover(i, 1)); })),
+      h('div', { class:'row', style:'margin-top:14px' },
+        h('button', { class:'btn', onclick: function(){ setOrder(Object.keys(HOME_ITEMS)); }, text:'最初の順に戻す' }),
+        h('button', { class:'btn primary', onclick: close, text:'完了' }))
+    ));
 }
 function dropInvite(){
   params.delete('room');
@@ -1805,14 +1840,15 @@ function canTarget(pid, slot){
     // カードが0枚の人には、11〜13で押し付けができる
     var none = !p.slots.some(Boolean);
     if (!none || mine) return false;
-    if (m === 'swap12' || m === 'swapPick') return true;
+    if (m === 'swap12') return true;
+    if (m === 'swapPick') return view.turn.abilityRank === 13 || !view.turn.looked.some(function(x){ return x.pid === pid; });
     if (m === 'pick'){ var rr = view.turn.abilityRank; return rr === 11 || rr === 13; }
     return false;
   }
   if (m === 'snap') return true;
   if (m === 'swapDrawn' || m === 'swap11' || m === 'give') return mine;
   if (m === 'swap12') return !mine;
-  if (m === 'swapPick') return true;
+  if (m === 'swapPick') return view.turn.abilityRank === 13 || !isLooked(pid, slot);
   if (m === 'pick'){
     var r = view.turn.abilityRank;
     if (r === 7 || r === 8 || r === 11) return !mine;
@@ -1820,6 +1856,27 @@ function canTarget(pid, slot){
     if (r === 13) return true;
   }
   return false;
+}
+// 能力で見たあと、「見たカード」「違うカード」のどちらを交換できるか
+function isLooked(pid, slot){ return (view.turn.looked || []).some(function(x){ return x.pid === pid && x.slot === slot; }); }
+function swapOptions(){
+  var t = view.turn, rk = t.abilityRank, lk = t.looked || [];
+  function has(x){ var q = P(x.pid); return !!(q && q.slots[x.slot]); }
+  function zero(x){ var q = P(x.pid); return !!(q && x.pid !== myId && !q.slots.some(Boolean)); }
+  var mine = [], opp = [];
+  view.players.forEach(function(p){
+    var any = p.slots.some(Boolean);
+    if (!any && p.id !== myId) opp.push({ pid: p.id, slot: 0, empty: true });
+    p.slots.forEach(function(c, i){ if (c) (p.id === myId ? mine : opp).push({ pid: p.id, slot: i }); });
+  });
+  function notSeen(x){ return x.empty ? !lk.some(function(y){ return y.pid === x.pid; }) : !isLooked(x.pid, x.slot); }
+  var okA = lk[0] && (has(lk[0]) || (rk !== 12 && zero(lk[0])));
+  return {
+    push: rk !== 12 && !!lk[0] && zero(lk[0]),
+    seen: !!okA && (rk === 13 ? !!lk[1] && has(lk[1]) : rk === 11 ? mine.length > 0 : opp.length > 0),
+    other: rk === 13 ? mine.length > 0 && opp.length > 0 && (mine.some(notSeen) || opp.some(notSeen))
+         : rk === 11 ? mine.length > 0 && opp.some(notSeen) : opp.length > 0 && mine.some(notSeen)
+  };
 }
 function onCardTap(pid, slot){
   if (!canTarget(pid, slot)) return;
@@ -2085,21 +2142,28 @@ function renderAction(){
     } else if (st === 'swapChoice'){
       var zeroNames = view.players.filter(function(q){ return q.id !== myId && !q.slots.some(Boolean); }).map(function(q){ return q.name; });
       var zeroTxt = zeroNames.length ? 'カードが0枚の' + zeroNames.join('、') + 'の空いた場所を選ぶと、自分のカードを一方的に押し付けます。' : '';
-      if (ui.mode === 'swapPick'){
-        add(msg('交換する', b('他の人のカード'), 'と', b('自分のカード'), 'を1枚ずつタップしてください。', b('見たカード以外でもOK'), 'です。' + (ui.picks.length ? '（あと1枚）' : '')),
+      if (ui.mode === 'swap11' || ui.mode === 'swap12'){
+        var seen0 = t.looked[0], gone = !P(seen0.pid).slots[seen0.slot];
+        add(msg(gone ? '押し付ける' : (seen0.pid === myId ? '自分' : nameOf(seen0.pid)) + 'の' + C.slotName(seen0.slot) + '（見たカード）と交換する', b(ui.mode === 'swap11' ? '自分のカード' : '他の人のカード'), 'をタップしてください。'),
+            ui.mode === 'swap12' && zeroTxt ? h('div', { class:'sub', text: zeroTxt }) : null,
+            h('button', { class:'btn wide', onclick: function(){ ui.mode = null; render(); }, text:'戻る' }));
+      } else if (ui.mode === 'swapPick'){
+        add(msg('交換する', b('他の人のカード'), 'と', b('自分のカード'), 'を1枚ずつタップしてください。' + (ui.picks.length ? '（あと1枚）' : '')),
             zeroTxt ? h('div', { class:'sub', text: zeroTxt }) : null,
             h('button', { class:'btn wide', onclick: function(){ ui.mode = null; ui.picks = []; render(); }, text:'戻る' }));
       } else {
         var hasPeek = view.peek && view.peek.length;
+        var opt = swapOptions();
         add(msg(hasPeek ? '青い枠のカードが見えています。' : '', peekText(), '交換しますか？'),
-            h('div', { class:'sub', text: '交換するカードは、見たカード以外からも自由に選べます。' + zeroTxt }));
-        var lk = t.looked || [];
-        var both = rk === 13 && lk.length === 2 && lk.every(function(x){ var q = P(x.pid); return q && q.slots[x.slot]; });
+            h('div', { class:'sub', text: (rk === 13 ? '「違うカード」では、見たカードと見ていないカードの組み合わせも選べます。' : '') + zeroTxt }));
         add(btns(
-          h('button', { class:'btn', onclick: function(){ act({ type:'abilityDone' }); }, text:'交換しない' }),
-          h('button', { class:'btn primary', onclick: function(){ ui.mode = 'swapPick'; ui.picks = []; render(); }, text:'交換するカードを選ぶ' })
+          h('button', { class:'btn primary', disabled: !opt.seen, onclick: function(){
+            if (rk === 13) act({ type:'abilitySwap' });
+            else { ui.mode = rk === 11 ? 'swap11' : 'swap12'; render(); }
+          }, text: opt.push ? 'カードを押し付ける' : rk === 13 ? '見た2枚を交換する' : '見たカードを交換する' }),
+          h('button', { class:'btn primary', disabled: !opt.other, onclick: function(){ ui.mode = 'swapPick'; ui.picks = []; render(); }, text:'違うカードを交換する' })
         ));
-        if (both) add(h('button', { class:'btn wide', onclick: function(){ act({ type:'abilitySwap' }); }, text:'見た2枚をそのまま交換' }));
+        add(h('button', { class:'btn wide', onclick: function(){ act({ type:'abilityDone' }); }, text:'交換しない' }));
       }
     }
   } else if (t.step === 'end'){
@@ -2225,7 +2289,7 @@ function renderRules(){
         h('li', { text:'J（11）：他の人のカードを1枚見て、自分のカードと交換してもよい' }),
         h('li', { text:'Q（12）：自分のカードを1枚見て、他の人のカードと交換してもよい' }),
         h('li', { text:'K（13）：他の人と自分のカードを1枚ずつ見て、交換してもよい' }),
-        h('li', { text:'J・Q・Kで交換するカードは、見たカード以外からも自由に選べます。' }),
+        h('li', { text:'J・Q・Kで見たあとは、「見たカードを交換」「違うカードを交換」「交換しない」から選べます。' }),
         h('li', { text:'J・Q・Kで、カードが0枚の人を相手に選んだ場合は、交換ではなく自分のカードを一方的に押し付けます。' })
       ),
       h('h3', { text:'同じ数字を出す' }),
