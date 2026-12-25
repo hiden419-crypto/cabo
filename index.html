@@ -1943,12 +1943,22 @@ function renderSlot(p, i){
   if (target) el.addEventListener('click', function(){ onCardTap(p.id, i); });
   return el;
 }
+// 5枚目以降は、後ろの空いた場所だけ表示をやめる（カードの位置は動かさない）。めくれた表示や矢印が出ている間は残す
+function shownSlots(p){
+  var n = p.slots.length;
+  while (n > 4 && !p.slots[n - 1]){
+    var k = key(p.id, n - 1);
+    if (ui.flashes[k] || ui.links.some(function(l){ return l.ka === k || l.kb === k; })) break;
+    n--;
+  }
+  return n;
+}
 function renderGrid(p){
-  var n = Math.max(4, p.slots.length);
+  var shown = shownSlots(p), n = Math.max(4, shown);
   if (n % 2) n++;
   var cells = [];
   for (var i = 0; i < n; i++){
-    var el = i < p.slots.length ? renderSlot(p, i) : renderEmptyPad(p, i);
+    var el = i < shown ? renderSlot(p, i) : renderEmptyPad(p, i);
     var k = key(p.id, i);
     el.setAttribute('data-k', k);
     markLinked(el, k);
