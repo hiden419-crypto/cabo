@@ -1660,7 +1660,7 @@ function drawLinks(){
   svg.setAttribute('id', 'links'); svg.setAttribute('width', W); svg.setAttribute('height', H);
   svg.innerHTML = '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c77dff"/></marker></defs>';
   var segs = [];
-  ui.links.forEach(function(l){
+  ui.links.forEach(function(l, li){
     var ea = document.querySelector('[data-k="' + l.ka + '"]');
     var eb = document.querySelector('[data-k="' + l.kb + '"]');
     if (!ea || !eb) return;
@@ -1670,10 +1670,13 @@ function drawLinks(){
     // 端点をカードの縁まで短くする
     var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
     var ca = Math.min(ra.width, ra.height) * 0.45, cb = Math.min(rb.width, rb.height) * 0.45;
-    segs.push([x1 + dx/len*ca, y1 + dy/len*ca, x2 - dx/len*cb, y2 - dy/len*cb]);
-    var line = document.createElementNS(NS, 'line');
-    line.setAttribute('x1', x1 + dx/len*ca); line.setAttribute('y1', y1 + dy/len*ca);
-    line.setAttribute('x2', x2 - dx/len*cb); line.setAttribute('y2', y2 - dy/len*cb);
+    var pts = [[x1 + dx/len*ca, y1 + dy/len*ca], [x2 - dx/len*cb, y2 - dy/len*cb]];
+    var pa = ea.closest('.opp'), pb = eb.closest('.opp');
+    if (pa && pb && pa !== pb) pts = elbow(ea, eb, pa, pb, li); // 相手同士は近すぎるので、回り込む折れ線にする
+    for (var n = 1; n < pts.length; n++) segs.push([pts[n-1][0], pts[n-1][1], pts[n][0], pts[n][1]]);
+    var line = document.createElementNS(NS, 'path');
+    line.setAttribute('d', 'M' + pts.map(function(q){ return q[0].toFixed(1) + ' ' + q[1].toFixed(1); }).join(' L'));
+    line.setAttribute('fill', 'none'); line.setAttribute('stroke-linejoin', 'round');
     line.setAttribute('stroke', '#c77dff'); line.setAttribute('stroke-width', '4'); line.setAttribute('stroke-linecap', 'round');
     line.setAttribute('stroke-dasharray', '8 6');
     line.setAttribute('marker-end', 'url(#arr)');
@@ -1682,6 +1685,22 @@ function drawLinks(){
   });
   document.body.appendChild(svg);
   placeBadges(segs);
+}
+// 相手同士を結ぶ折れ線。上の段のカードは上から、下の段のカードは下から出入りする
+function elbow(ea, eb, pa, pb, li){
+  function box(e){ var q = e.getBoundingClientRect(); return { l: q.left + scrollX, r: q.right + scrollX, t: q.top + scrollY, b: q.bottom + scrollY, x: q.left + q.width/2 + scrollX, h: q.height }; }
+  function lower(e){ return e.style.gridRow.charAt(0) === '2'; }
+  var ga = box(pa.querySelector('.grid')), gb = box(pb.querySelector('.grid'));
+  var up = Math.min(ga.t, gb.t) - 9 - (li % 2) * 5, down = Math.max(ga.b, gb.b) + 11 + (li % 2) * 5;
+  function end(e){ var q = box(e), lo = lower(e); return { x: q.x, y: lo ? q.b - Math.max(15, q.h * .3) : q.t + Math.max(15, q.h * .3), ch: lo ? down : up }; }
+  var A = end(ea), B = end(eb), pts = [[A.x, A.y], [A.x, A.ch]];
+  if (A.ch !== B.ch){ // 段が違うときは、2人の枠のすき間を通って上下に渡る
+    var p = box(pa), q = box(pb), right = q.l > p.l, nb = right ? pa.nextElementSibling : pa.previousElementSibling, m = box(nb || pb);
+    var gx = right ? (p.r + m.l) / 2 : (p.l + m.r) / 2;
+    pts.push([gx, A.ch], [gx, B.ch]);
+  }
+  pts.push([B.x, B.ch], [B.x, B.y]);
+  return pts;
 }
 function segDist(px, py, g){
   var vx = g[2] - g[0], vy = g[3] - g[1], L = vx*vx + vy*vy || 1;
