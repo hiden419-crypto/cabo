@@ -75,9 +75,9 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .badge.off{background:#7d2b2b;color:#fff}
 .badge.cabo{background:#fff;color:#a0311a}
 
-.grid{display:grid;grid-template-columns:repeat(2,var(--cw));gap:var(--gap);justify-content:center}
-.opp .grid{--cw:clamp(26px,9.5vw,44px);--gap:4px}
-.mine .grid{--cw:clamp(54px,17vw,80px);--gap:9px}
+.grid{display:grid;grid-template-columns:repeat(var(--cols,2),var(--cw));gap:var(--gap);justify-content:center}
+.opp .grid{--cw:min(calc(clamp(26px,9.5vw,44px)*var(--s,1)),var(--max,99px));--gap:4px}
+.mine .grid{--cw:min(calc(clamp(54px,17vw,80px)*var(--s,1)),var(--max,99px));--gap:9px}
 
 .card,.slot{width:var(--cw);aspect-ratio:5/7;border-radius:calc(var(--cw)*.1);position:relative}
 .slot.empty{border:2px dashed rgba(255,255,255,.18)}
@@ -107,12 +107,12 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes pop{0%{transform:scale(.7) rotateY(90deg)}100%{transform:scale(1) rotateY(0)}}
 
-.center{display:flex;align-items:flex-end;justify-content:center;gap:16px;margin:2px 0 8px;--cw:clamp(50px,15vw,70px)}
+.center{display:flex;align-items:flex-end;justify-content:center;gap:16px;margin:2px 0 8px;--cw:calc(clamp(50px,15vw,70px)*var(--s,1));min-height:calc(clamp(58px,18vw,84px)*var(--s,1)*1.4 + 20px)}
 .pile{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
 .pile .card.target{animation:bob 1.2s ease-in-out infinite}
 .stack{position:relative}
 .stack .card + .card{position:absolute;left:0;top:0}
-.drawn{--cw:clamp(58px,18vw,84px)}
+.drawn{--cw:calc(clamp(58px,18vw,84px)*var(--s,1))}
 .drawn .lbl{color:var(--gold);font-weight:700}
 
 .snapbar{margin:0 0 8px}
@@ -128,10 +128,41 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .action .msg b{color:var(--gold)}
 .action .sub{font-size:12px;color:var(--muted)}
 
-.log{margin-top:8px;font-size:12px;color:var(--muted);background:rgba(0,0,0,.18);border-radius:12px;padding:8px 10px;max-height:84px;overflow:hidden;cursor:pointer}
-.log.open{max-height:260px;overflow:auto}
-.log div{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.05)}
-.log div:last-child{color:var(--ink)}
+.loglist{font-size:13px;line-height:1.6;max-height:55vh;overflow:auto}
+.loglist div{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.loglist div:first-child{color:var(--gold)}
+
+/* 対戦中は1画面に収める（--s は fitGame が決める） */
+html.playing,.playing body{overflow:hidden;overscroll-behavior:none}
+html.playing.scrolly,.playing.scrolly body{overflow:auto}
+.playing #app{min-height:0;padding-top:calc(env(safe-area-inset-top) + 6px);padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+.game{display:flex;flex-direction:column;justify-content:space-between;flex:1;min-height:0}
+.game > *{flex:none}
+.playing .top,.playing .banner,.playing .opps,.playing .center,.playing .snapbar{margin-top:0;margin-bottom:6px}
+.playing .opp{padding:5px 6px 6px;gap:4px}
+.playing .snapbtn{padding:6px 10px;min-height:44px}
+.playing .mine{position:relative;padding:8px}
+.playing .mine .pname{position:absolute;left:8px;top:8px;width:58px;flex-direction:column;align-items:flex-start;white-space:normal;z-index:1}
+.playing .action{margin-top:6px;padding:9px 10px;gap:8px;min-height:var(--act,158px)}
+.playing .action .msg{line-height:1.45}
+.playing .action .btn{padding:8px 8px;min-height:44px}
+.playing .toast{bottom:auto;top:calc(env(safe-area-inset-top) + 4px);background:#111e}
+
+/* 背の低い画面では「同じ数字を出す」を山札の横に置く */
+.playing.short .mid{display:flex;align-items:stretch;gap:8px;margin-bottom:5px}
+.playing.short .mid .center{flex:1;margin:0;gap:10px}
+.playing.short .mid .snapbar{width:116px;margin:0;display:flex}
+.playing.short .mid .snapbtn{font-size:13px;line-height:1.4;padding:4px 6px}
+.playing.short .banner{font-size:11px;padding:2px 6px}
+.playing.short .top,.playing.short .banner,.playing.short .opps{margin-bottom:4px}
+.playing.short .top .brand{font-size:17px}
+.playing.short .top .chip{padding:3px 8px}
+.playing.short .opp{padding:3px 4px 5px;gap:3px}
+.playing.short .mine{padding:6px}
+.playing.short .action{margin-top:5px;padding:7px 9px;gap:6px;min-height:142px}
+.playing.short .action .msg{font-size:13px;line-height:1.4}
+.playing.short .action .sub{font-size:11px}
+.playing.short .action .btn{min-height:40px;padding:6px;font-size:14px}
 
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);background:#111c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:90vw;text-align:center;transition:opacity .3s}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:40;display:flex;align-items:center;justify-content:center;padding:16px}
@@ -172,12 +203,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .menu-list .note{margin:-4px 0 4px}
 .toast{pointer-events:none}
 .tut .toast{display:none}
-.tut .mine .grid{--cw:clamp(44px,12.5vw,60px);--gap:7px}
-.tut .opp .grid{--cw:clamp(30px,9.5vw,44px);--gap:6px}
-.tut .center{--cw:clamp(42px,11.5vw,56px)}
-.tut .drawn{--cw:clamp(46px,12.5vw,62px)}
-.tut .mine{padding:6px 8px 9px;gap:6px}
-.action.coach{position:sticky;bottom:6px;z-index:32;background:#0a2c1e;border:2px solid var(--gold)}
+.action.coach{background:#0a2c1e;border:2px solid var(--gold)}
 .action.coach .msg{font-size:15px}
 .tut .action .btn:disabled{background:rgba(255,255,255,.12);color:var(--ink)}
 .tut .action .btn.hint{background:var(--gold);color:#2b1d00}
@@ -1078,7 +1104,7 @@ function cpuDo(id, a){
 function humanBusy(now){
   if (game.players().some(function(p){ return p.pendingGive && !isCpu(p.id) && p.connected; })) return true;
   if (ui.caboFlash && ui.caboFlash.until > now) return true;
-  if (solo && (ui.menuOpen || ui.rulesOpen || ui.ask || document.visibilityState !== 'visible')) return true;
+  if (solo && (ui.menuOpen || ui.rulesOpen || ui.logOpen || ui.ask || document.visibilityState !== 'visible')) return true;
   if (ui.mode === 'snap'){
     if (!cpuHold) cpuHold = now;
     return solo || now - cpuHold < 8000; // 友達がいるときは待ちすぎない
@@ -1322,7 +1348,7 @@ function tutDecorate(wrap){
     else e.disabled = true;
   });
   var sb = wrap.querySelector('.snapbar');
-  if (sb && !sb.querySelector('.hint,.on')) sb.remove();
+  if (sb && !sb.querySelector('.hint,.on')) sb.style.visibility = 'hidden';
   var L = LESSONS[tut.n], lastStep = tut.i === L.steps.length - 1;
   if (!st.b && !st.c) [].forEach.call(box.querySelectorAll('button'), function(e){ e.remove(); });
   box.insertBefore(rich(st.t), box.firstChild);
@@ -1418,7 +1444,7 @@ function leave(msg){
   try{ if (peer) peer.destroy(); }catch(e){}
   peer = null; hostConn = null; role = null; game = null; view = null; conns = {};
   solo = false; stopCpuLoop(); stopTutorial(); ui.tutOpen = false;
-  ui.ask = null; ui.mode = null; ui.picks = []; ui.caboFlash = null; ui.lastTurnPid = null;
+  ui.ask = null; ui.logOpen = false; ui.mode = null; ui.picks = []; ui.caboFlash = null; ui.lastTurnPid = null;
   ui.menuOpen = false; ui.links = []; ui.lastSeq = 0; ui.flashes = {}; ui.glows = {};
   clearTimeout(reconnectTimer); reconnectTimer = null;
   try{ history.replaceState(null, '', location.pathname + (LOCAL ? '?local=1' : '')); }catch(e){}
@@ -1562,12 +1588,30 @@ function render(){
   else if (view.phase === 'lobby') app.appendChild(renderLobby());
   else app.appendChild(renderGame());
   if (ui.rulesOpen) app.appendChild(renderRules());
+  if (ui.logOpen && role && view && view.phase !== 'lobby') app.appendChild(renderLog());
   if (ui.menuOpen && role && view) app.appendChild(renderMenu());
   if (ui.orderOpen && !role) app.appendChild(renderOrder());
   if (ui.tutOpen) app.appendChild(renderTutList());
   if (ui.ask) app.appendChild(renderAsk());
+  fitGame();
   window.scrollTo(0, y);
   drawLinks();
+}
+// 対戦画面が1画面に入る、いちばん大きいカードの大きさを選ぶ
+function fitGame(){
+  var g = app.querySelector('.game'), root = document.documentElement;
+  root.classList.toggle('playing', !!g);
+  root.classList.toggle('short', !!g && window.innerHeight < 640);
+  root.classList.remove('scrolly');
+  app.style.height = g ? window.innerHeight + 'px' : '';
+  if (!g) return;
+  function over(){ return g.scrollHeight > g.clientHeight + 1; }
+  function set(x){ g.style.setProperty('--s', x); }
+  var lo = 0.5, hi = 1;
+  set(hi); if (!over()) return;
+  set(lo); if (over()){ root.classList.add('scrolly'); return; } // 横向きなど、どうしても入らないときだけスクロール
+  for (var i = 0; i < 6; i++){ var m = (lo + hi) / 2; set(m); if (over()) hi = m; else lo = m; }
+  set(lo);
 }
 // 交換・移動したカードを線で結ぶ（全員の画面に出る）
 function drawLinks(){
@@ -1599,7 +1643,7 @@ function drawLinks(){
   });
   document.body.appendChild(svg);
 }
-window.addEventListener('resize', function(){ drawLinks(); });
+window.addEventListener('resize', function(){ if (app.querySelector('.game')) render(); else drawLinks(); });
 
 // ---------- ホーム画面 ----------
 function renderHome(){
@@ -1961,10 +2005,14 @@ function renderGrid(p){
     var el = i < shown ? renderSlot(p, i) : renderEmptyPad(p, i);
     var k = key(p.id, i);
     el.setAttribute('data-k', k);
+    el.style.gridRow = String(i < 4 ? (i >> 1) + 1 : (i % 2) + 1);
+    el.style.gridColumn = String(i < 4 ? (i % 2) + 1 : 3 + ((i - 4) >> 1));
     markLinked(el, k);
     cells.push(el);
   }
-  return h('div', { class:'grid' }, cells);
+  var cols = n / 2, W = Math.min(window.innerWidth, 560) - 20, o = Math.max(1, view.players.length - 1);
+  var room = p.id === myId ? W - 18 - 2 * 60 : (W - 8 * (o - 1)) / o - 14, gap = p.id === myId ? 9 : 4;
+  return h('div', { class:'grid', style:'--cols:' + cols + ';--max:' + Math.floor((room - gap * (cols - 1)) / cols) + 'px' }, cells);
 }
 function markLinked(el, k){
   ui.links.forEach(function(l){
@@ -2013,8 +2061,7 @@ function renderGame(){
     others.map(function(p){
       return h('div', { class:'opp' + (t && t.pid === p.id ? ' turn' : '') },
         h('div', { class:'pname' }, h('span', { class:'n', text: p.name }), playerBadges(p)),
-        renderGrid(p),
-        v.phase === 'peek' ? h('div', { class:'peekcap', text: p.ready ? '手前2枚を確認済み' : '手前2枚を確認中…' }) : null
+        renderGrid(p)
       );
     })
   );
@@ -2042,20 +2089,15 @@ function renderGame(){
     else if (ui.mode === 'snap') sb = h('button', { class:'snapbtn on', onclick: function(){ ui.mode = null; render(); }, text:'出すカードをタップ（やめる）' });
     else sb = h('button', { class:'snapbtn', onclick: function(){ ui.mode = 'snap'; render(); }, text:(v.snap.owner === myId ? 'まだ続けて出す！［' : '同じ数字を出す！［') + rl + '］' });
     snapEl = h('div', { class:'snapbar' }, sb);
-  }
+  } else snapEl = h('div', { class:'snapbar', style:'visibility:hidden' }, h('button', { class:'snapbtn', disabled:true, text:'　' }));
 
   var mine = h('div', { class:'mine' + (t && t.pid === myId ? ' turn' : '') },
-    h('div', { class:'pname' }, h('span', { class:'n', text:'あなた（' + me.name + '）' }), playerBadges(me)),
+    h('div', { class:'pname' }, h('span', { class:'n', text:'あなた' }), playerBadges(me)),
     renderGrid(me)
   );
 
-  var logEl = h('div', { class:'log' + (ui.logOpen ? ' open' : ''), onclick: function(){ ui.logOpen = !ui.logOpen; render(); } },
-    (ui.logOpen ? v.log : v.log.slice(-4)).map(function(e){ return h('div', { text: e.text }); })
-  );
-  if (ui.logOpen) setTimeout(function(){ logEl.scrollTop = logEl.scrollHeight; }, 0);
-
   var title = tut ? h('div', { class:'peekcap', style:'text-align:center;font-size:13px;margin-bottom:6px', text: LESSONS[tut.n].title }) : null;
-  var wrap = h('div', null, top, title, banners, opps, centerEl, snapEl, mine, renderAction(), tut ? null : logEl);
+  var wrap = h('div', { class:'game' }, top, title, banners, opps, h('div', { class:'mid' }, centerEl, snapEl), mine, renderAction());
   if (tut) tutDecorate(wrap);
   if (v.caboBy && v.phase === 'play') wrap.appendChild(h('div', { class:'cabo-frame' }));
   if (ui.caboFlash && ui.caboFlash.until > Date.now()) wrap.appendChild(h('div', { class:'cabo-flash' },
@@ -2162,16 +2204,15 @@ function renderAction(){
             zeroTxt ? h('div', { class:'sub', text: zeroTxt }) : null,
             h('button', { class:'btn wide', onclick: function(){ ui.mode = null; ui.picks = []; render(); }, text:'戻る' }));
       } else {
-        var hasPeek = view.peek && view.peek.length;
         var opt = swapOptions();
-        add(msg(hasPeek ? '青い枠のカードが見えています。' : '', peekText(), '交換しますか？'),
-            h('div', { class:'sub', text: (rk === 13 ? '「違うカード」では、見たカードと見ていないカードの組み合わせも選べます。' : '') + zeroTxt }));
+        add(msg(peekText(), '交換しますか？'),
+            zeroTxt ? h('div', { class:'sub', text: zeroTxt }) : null);
         add(btns(
           h('button', { class:'btn primary', disabled: !opt.seen, onclick: function(){
             if (rk === 13) act({ type:'abilitySwap' });
             else { ui.mode = rk === 11 ? 'swap11' : 'swap12'; render(); }
-          }, text: opt.push ? 'カードを押し付ける' : rk === 13 ? '見た2枚を交換する' : '見たカードを交換する' }),
-          h('button', { class:'btn primary', disabled: !opt.other, onclick: function(){ ui.mode = 'swapPick'; ui.picks = []; render(); }, text:'違うカードを交換する' })
+          }, text: opt.push ? '押し付ける' : rk === 13 ? '見た2枚を交換' : '見たカードを交換' }),
+          h('button', { class:'btn primary', disabled: !opt.other, onclick: function(){ ui.mode = 'swapPick'; ui.picks = []; render(); }, text:'違うカードを交換' })
         ));
         add(h('button', { class:'btn wide', onclick: function(){ act({ type:'abilityDone' }); }, text:'交換しない' }));
       }
@@ -2249,10 +2290,22 @@ function renderMenu(){
     h('div', { class:'sheet' },
       h('h2', { text:'メニュー' }),
       h('div', { class:'menu-list' }, items,
+        !tut && view.phase !== 'lobby' ? h('button', { class:'btn wide', onclick: function(){ ui.menuOpen = false; ui.logOpen = true; render(); }, text:'これまでの記録を見る' }) : null,
         h('button', { class:'btn wide', onclick: function(){ ui.menuOpen = false; ui.rulesOpen = true; render(); }, text:'ルールを見る' }),
         h('button', { class:'btn wide', onclick: close, text:'閉じる' }))
     )
   );
+}
+
+// 誰が何をしたかの記録（新しい順）
+function renderLog(){
+  function close(){ ui.logOpen = false; render(); }
+  return h('div', { class:'overlay', onclick: function(e){ if (e.target === e.currentTarget) close(); } },
+    h('div', { class:'sheet' },
+      h('h2', { text:'これまでの記録' }),
+      h('p', { class:'note', style:'margin:0 0 8px', text:'新しい順です。' }),
+      h('div', { class:'loglist' }, view.log.slice().reverse().map(function(e){ return h('div', { text: e.text }); })),
+      h('button', { class:'btn primary wide', style:'margin-top:12px', onclick: close, text:'閉じる' })));
 }
 
 // 確認画面（ブラウザ標準の確認は、アプリ内の表示では止められることがあるため自前で出す）
