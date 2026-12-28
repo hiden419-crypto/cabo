@@ -102,6 +102,11 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .card.watched:before{content:"👁";position:absolute;top:-2px;left:50%;transform:translate(-50%,-60%);font-size:calc(var(--cw)*.32);z-index:2;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 .card.peeked{outline:3px solid #7cc4ff;outline-offset:2px}
 .card.revealed{outline:3px solid #ff8a3d;outline-offset:2px}
+.playing .grid .card.flipback{animation:flipback .52s ease-in-out both;z-index:5}
+.playing .grid .card.face.flipface{scale:1}
+.card .flipface{position:absolute;inset:calc(var(--cw)*-.05);width:auto;aspect-ratio:auto;z-index:4;animation:flipface .52s linear both}
+@keyframes flipback{0%{transform:scale(1.3)}50%{transform:scale(0,1.18)}100%{transform:scale(1)}}
+@keyframes flipface{0%,49.9%{opacity:1}50%,100%{opacity:0}}
 .card.revealed.popin{animation:pop .35s ease-out}
 .card.gone{opacity:.55}
 .card.initial{outline:3px solid #7cc4ff;outline-offset:2px}
@@ -203,6 +208,8 @@ html.playing.scrolly,.playing.scrolly body{overflow:auto}
 .cabo-sub{font-size:22px;font-weight:900;color:#2b1d00}
 .cabo-sub2{font-size:15px;font-weight:700;color:#3a2600}
 @keyframes cabopop{0%{opacity:0}8%{opacity:1}75%{opacity:1}100%{opacity:0}}
+/* 途中から続けられるよう、文字の動きも同じ時計で進める */
+.cabo-big{animation-fill-mode:both}
 @keyframes caboscale{0%{transform:scale(.3) rotate(-8deg)}100%{transform:scale(1) rotate(0)}}
 .card .mark{position:absolute;left:50%;bottom:8%;transform:translateX(-50%);z-index:3;font-size:max(9px,calc(var(--cw)*.16));font-weight:800;white-space:nowrap;padding:1px 5px;border-radius:99px;background:#7cc4ff;color:#06233a;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .card.peeking{outline:3px dashed #7cc4ff;outline-offset:2px;animation:peekpulse 1.1s ease-in-out infinite}
@@ -998,7 +1005,7 @@ var solo = false;       // 1人用（CPU対戦）
 var bots = {};          // ホスト: CPUのid -> 記憶
 var reconnectTimer = null, connectTimeout = null;
 var view = null;
-var ui = { mode: null, picks: [], lastSeq: 0, flashes: {}, glows: {}, links: [], menuOpen: false, logOpen: false, rulesOpen: false, resultsClosed: false, lastTurnPid: null, status: '' };
+var ui = { mode: null, picks: [], lastSeq: 0, flashes: {}, flips: {}, glows: {}, links: [], menuOpen: false, logOpen: false, rulesOpen: false, resultsClosed: false, lastTurnPid: null, status: '' };
 
 // ---------- ホスト ----------
 function saveHost(){
@@ -1510,7 +1517,7 @@ function onView(v){
     var n = 0;
     v.players.forEach(function(p){ p.slots.forEach(function(s, i){ if (s) jobs.push({ src:'deck', dst: key(p.id, i), delay: (n++) * 45 }); }); });
   }
-  if (!prev || (prev.round !== v.round)){ ui.flashes = {}; ui.mode = null; ui.picks = []; ui.resultsClosed = false; }
+  if (!prev || (prev.round !== v.round)){ ui.flashes = {}; ui.flips = {}; ui.mode = null; ui.picks = []; ui.resultsClosed = false; }
   // 新しいログからアニメーション（公開されたカード・注目）
   (v.log || []).forEach(function(e){
     if (e.seq <= ui.lastSeq) return;
@@ -1521,7 +1528,7 @@ function onView(v){
       if (e.move){ moved.push(e.move.to); if (!e.snapMiss) moved.push(e.move.from); }
       if (e.swap) moved = moved.concat(e.swap);
       if (e.drawSwap) moved.push(e.drawSwap);
-      moved.forEach(function(t){ delete ui.flashes[key(t.pid, t.slot)]; });
+      moved.forEach(function(t){ delete ui.flashes[key(t.pid, t.slot)]; delete ui.flips[key(t.pid, t.slot)]; });
       if (e.discard){ ui.glows['discard'] = now + 1800; }
       if (e.swap){ ui.links.push({ ka: key(e.swap[0].pid, e.swap[0].slot), kb: key(e.swap[1].pid, e.swap[1].slot), kind: 'swap', until: now + 6000 }); toast(e.text, 3500); }
       if (e.move){ ui.links.push({ ka: key(e.move.from.pid, e.move.from.slot), kb: key(e.move.to.pid, e.move.to.slot), kind: 'move', until: now + 6000 }); if (!e.snapMiss) toast(e.text, 3500); }
@@ -1592,11 +1599,19 @@ function runJobs(jobs, before){
   });
 }
 var expiryTimer = null;
+var FLIP_MS = 520;
+function startFlipBack(k, card, now){
+  var j = k.lastIndexOf(':'), p = view && view.phase === 'play' && P(k.slice(0, j));
+  if (p && p.slots[+k.slice(j + 1)]) ui.flips[k] = { card: card, t: now };
+}
+// 画面を描き直しても最初から再生されないように、経過時間ぶん進めた状態で始める
+function since(t){ return 'animation-delay:-' + Math.max(0, Date.now() - t) + 'ms'; }
 function scheduleExpiry(){
   clearTimeout(expiryTimer);
   var now = Date.now(), next = Infinity;
-  Object.keys(ui.flashes).forEach(function(k){ if (ui.flashes[k].until <= now) delete ui.flashes[k]; else next = Math.min(next, ui.flashes[k].until); });
+  Object.keys(ui.flashes).forEach(function(k){ if (ui.flashes[k].until <= now){ startFlipBack(k, ui.flashes[k].card, now); delete ui.flashes[k]; } else next = Math.min(next, ui.flashes[k].until); });
   Object.keys(ui.glows).forEach(function(k){ if (ui.glows[k] <= now) delete ui.glows[k]; else next = Math.min(next, ui.glows[k]); });
+  Object.keys(ui.flips).forEach(function(k){ if (ui.flips[k].t + FLIP_MS <= now) delete ui.flips[k]; else next = Math.min(next, ui.flips[k].t + FLIP_MS); });
   ui.links = ui.links.filter(function(l){ return l.until > now; });
   ui.links.forEach(function(l){ next = Math.min(next, l.until); });
   if (next < Infinity) expiryTimer = setTimeout(function(){ scheduleExpiry(); render(); }, next - now + 30);
@@ -1644,6 +1659,7 @@ function drawLinks(){
   var svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('id', 'links'); svg.setAttribute('width', W); svg.setAttribute('height', H);
   svg.innerHTML = '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c77dff"/></marker></defs>';
+  var segs = [];
   ui.links.forEach(function(l){
     var ea = document.querySelector('[data-k="' + l.ka + '"]');
     var eb = document.querySelector('[data-k="' + l.kb + '"]');
@@ -1654,6 +1670,7 @@ function drawLinks(){
     // 端点をカードの縁まで短くする
     var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
     var ca = Math.min(ra.width, ra.height) * 0.45, cb = Math.min(rb.width, rb.height) * 0.45;
+    segs.push([x1 + dx/len*ca, y1 + dy/len*ca, x2 - dx/len*cb, y2 - dy/len*cb]);
     var line = document.createElementNS(NS, 'line');
     line.setAttribute('x1', x1 + dx/len*ca); line.setAttribute('y1', y1 + dy/len*ca);
     line.setAttribute('x2', x2 - dx/len*cb); line.setAttribute('y2', y2 - dy/len*cb);
@@ -1664,6 +1681,28 @@ function drawLinks(){
     svg.appendChild(line);
   });
   document.body.appendChild(svg);
+  placeBadges(segs);
+}
+function segDist(px, py, g){
+  var vx = g[2] - g[0], vy = g[3] - g[1], L = vx*vx + vy*vy || 1;
+  var t = Math.max(0, Math.min(1, ((px - g[0])*vx + (py - g[1])*vy) / L));
+  return Math.hypot(px - g[0] - t*vx, py - g[1] - t*vy);
+}
+// カードの四隅のうち、矢印やほかの印からいちばん遠い角を選ぶ
+function placeBadges(segs){
+  var used = [];
+  document.querySelectorAll('.lbadge').forEach(function(bd){
+    var c = bd.parentElement.getBoundingClientRect(), best = null;
+    [[1,0],[0,0],[1,1],[0,1]].forEach(function(q){
+      var x = c.left + scrollX + (q[0] ? c.width - 1 : 1), y = c.top + scrollY + (q[1] ? c.height - 1 : 1), d = 40;
+      segs.forEach(function(g){ d = Math.min(d, segDist(x, y, g)); });
+      used.forEach(function(u){ d = Math.min(d, Math.hypot(u[0] - x, u[1] - y)); });
+      if (!best || d > best.d + 1) best = { d: d, x: x, y: y, q: q };
+    });
+    used.push([best.x, best.y]);
+    bd.style.cssText = (best.q[0] ? 'right:-2px;left:auto;' : 'left:-2px;right:auto;') + (best.q[1] ? 'bottom:-2px;top:auto;' : 'top:-2px;bottom:auto;') +
+      'transform:translate(' + (best.q[0] ? 35 : -35) + '%,' + (best.q[1] ? 35 : -35) + '%)';
+  });
 }
 window.addEventListener('resize', function(){ if (app.querySelector('.game')) render(); else drawLinks(); });
 
@@ -2008,7 +2047,14 @@ function renderSlot(p, i){
   var target = canTarget(p.id, i);
   if (target) cls.push('target');
   if (ui.picks.some(function(x){ return x.pid === p.id && x.slot === i; })) cls.push('picked');
+  var flip = !face && ui.flips[k];
+  if (flip) cls.push('flipback');
   var el = face ? cardFace(face, cls.join(' ')) : cardBack(cls.join(' '));
+  if (flip){
+    var ff = cardFace(flip.card, 'flipface');
+    el.setAttribute('style', since(flip.t)); ff.setAttribute('style', since(flip.t));
+    el.appendChild(ff);
+  }
   if (markText) el.appendChild(h('span', { class:'mark' + (memo ? ' memo' : ''), text: markText }));
   if (target) el.addEventListener('click', function(){ onCardTap(p.id, i); });
   return el;
@@ -2132,9 +2178,9 @@ function renderGame(){
   var title = tut ? h('div', { class:'peekcap', style:'text-align:center;font-size:13px;margin-bottom:6px', text: LESSONS[tut.n].title }) : null;
   var wrap = h('div', { class:'game' }, top, title, banners, opps, h('div', { class:'mid' }, centerEl, snapEl), mine, renderAction());
   if (tut) tutDecorate(wrap);
-  if (v.caboBy && v.phase === 'play') wrap.appendChild(h('div', { class:'cabo-frame' }));
-  if (ui.caboFlash && ui.caboFlash.until > Date.now()) wrap.appendChild(h('div', { class:'cabo-flash' },
-    h('div', { class:'cabo-big', text:'CABO!' }),
+  if (v.caboBy && v.phase === 'play') wrap.appendChild(h('div', { class:'cabo-frame', style: 'animation-delay:-' + (Date.now() % 1600) + 'ms' }));
+  if (ui.caboFlash && ui.caboFlash.until > Date.now()) wrap.appendChild(h('div', { class:'cabo-flash', style: since(ui.caboFlash.until - 3000) },
+    h('div', { class:'cabo-big', style: since(ui.caboFlash.until - 3000), text:'CABO!' }),
     h('div', { class:'cabo-sub', text: nameOf(v.caboBy) + 'が宣言しました' }),
     h('div', { class:'cabo-sub2', text: v.caboBy === myId ? 'ほかの人があと1回ずつ遊んだら終了' : 'あなたもあと1回で終了です' })));
   if (v.phase === 'end' && !ui.resultsClosed) wrap.appendChild(tut ? renderTutResult() : renderResults());
