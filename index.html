@@ -119,6 +119,13 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .stack{position:relative}
 .stack .card + .card{position:absolute;left:0;top:0}
 .pile:not(.drawn){gap:9px}
+.deck{--step:calc(var(--cw)*.036);--side:calc(var(--cw)*.014);transform:translate(calc(var(--n)*var(--side)*-.5),calc(3px - var(--n)*var(--step)))}
+.stack.deck > .card,.stack.deck > .slot{position:relative}
+.stack.deck > .layer{position:absolute;left:0;top:0;transform:translate(calc(var(--i)*var(--side)),calc(var(--i)*var(--step)));box-shadow:0 0 0 .7px rgba(0,0,0,.55)}
+.stack.deck > .layer:first-child{box-shadow:0 0 0 .7px rgba(0,0,0,.55),0 4px 9px rgba(0,0,0,.45)}
+.stack.deck > .layer ~ .dtop{box-shadow:0 0 0 .7px rgba(0,0,0,.45)}
+.deck .ring{position:absolute;left:-5px;top:-5px;right:calc(-5px - var(--n)*var(--side));bottom:calc(-5px - var(--n)*var(--step));border:3px solid var(--accent);border-radius:calc(var(--cw)*.1 + 5px);pointer-events:none;animation:ring 1.2s ease-in-out infinite}
+@keyframes ring{0%,100%{box-shadow:0 0 0 0 rgba(79,209,165,0)}50%{box-shadow:0 0 12px 3px rgba(79,209,165,.75)}}
 .dstack > .card{position:absolute;left:0;top:0}
 .drawn .slot.empty{border-color:rgba(255,255,255,.3)}
 .drawn .slot.from{border-color:#c77dff}
@@ -2151,6 +2158,14 @@ function playerBadges(p){
   return out;
 }
 
+// 山札。残り枚数に合わせて厚みを変える（約9枚で1段、最大6段。2枚以上なら必ず重なって見える）。下の端は動かさず、減ると上の面が下がる
+function renderDeck(n, target){
+  var L = n < 2 ? 0 : Math.min(6, 1 + Math.ceil((n - 1) / 9)), el = h('div', { class:'stack deck', 'data-k':'deck', style:'--n:' + Math.max(0, L) });
+  for (var i = L; i > 0; i--) el.appendChild(h('div', { class:'card back layer', style:'--i:' + i }));
+  el.appendChild(n ? cardBack('dtop') : h('div', { class:'slot empty' + (target ? ' target-empty' : '') }));
+  if (n && target) el.appendChild(h('div', { class:'ring' })); // 選べる印は、山札全体を囲む
+  return el;
+}
 // 捨て場。新しいカードを、前に捨てたカードの上に少しずらして重ねる
 var TILT = [[-5,-2,1],[6,3,-1],[-2,-3,-2],[5,2,2],[-7,0,1],[2,4,-1]];
 function renderDiscard(){
@@ -2210,7 +2225,7 @@ function renderGame(){
 
   // 中央：山札・捨て場・引いたカード
   var deckTarget = isMyTurn() && t.step === 'draw';
-  var deckEl = h('div', { class:'stack', 'data-k':'deck' }, cardBack(deckTarget ? 'target' : ''));
+  var deckEl = renderDeck(v.deckCount, deckTarget);
   if (deckTarget) deckEl.addEventListener('click', function(){ act({ type:'draw' }); });
   var center = [
     h('div', { class:'pile' }, deckEl, h('span', { text:'山札 ' + v.deckCount })),
