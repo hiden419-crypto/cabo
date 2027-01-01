@@ -1547,7 +1547,8 @@ function onView(v){
       if (e.swap){ ui.links.push({ ka: key(e.swap[0].pid, e.swap[0].slot), kb: key(e.swap[1].pid, e.swap[1].slot), kind: 'swap', until: now + 6000 }); }
       if (e.move){ ui.links.push({ ka: key(e.move.from.pid, e.move.from.slot), kb: key(e.move.to.pid, e.move.to.slot), kind: 'move', until: now + 6000 }); }
       // 捨て場への矢印は1本だけ。次に捨てたら前の矢印は消し、次に引いたら「引いたカード」からの矢印を消す
-      if (e.drew || e.fromDrawn || e.drawSwap) ui.links = ui.links.filter(function(l){ return l.kind !== 'toss' && (e.drew || l.kind !== 'draw'); });
+      if (e.drew || e.fromDrawn || e.drawSwap) ui.links = ui.links.filter(function(l){ return l.kind !== 'toss' && l.kind !== 'drawIn' && (e.drew || l.kind !== 'draw'); });
+      if (e.drawSwap) ui.links.push({ ka: 'drawn', kb: key(e.drawSwap.pid, e.drawSwap.slot), kind: 'drawIn', until: now + 6000 });
       if (e.drawSwap){ ui.links.push({ ka: key(e.drawSwap.pid, e.drawSwap.slot), kb: 'discard', kind: 'draw', cid: e.card && e.card.id, until: now + 6000 }); }
       if (e.fromDrawn) ui.links.push({ ka: 'drawn', kb: 'discard', kind: 'toss', cid: e.fromDrawn.id, until: now + 6000 });
       if (e.highlight){ e.highlight.forEach(function(t){ ui.glows[key(t.pid, t.slot)] = now + 2600; }); }
@@ -1555,7 +1556,7 @@ function onView(v){
       // カードの動き
       if (e.drew) jobs.push({ src:'deck', dst:'drawn' });
       if (e.fromDrawn) jobs.push({ src:'drawn', dst:'discard', card: e.fromDrawn, slow: true });
-      if (e.drawSwap){ var dk = key(e.drawSwap.pid, e.drawSwap.slot); jobs.push({ src:'drawn', dst: dk }); jobs.push({ src: dk, dst:'discard', card: e.card, delay: 120 }); }
+      if (e.drawSwap){ var dk = key(e.drawSwap.pid, e.drawSwap.slot); jobs.push({ src:'drawn', dst: dk }); jobs.push({ src: dk, dst:'discard', card: e.card, delay: 380, hold: true, slow: true }); }
       if (e.swap){ var k1 = key(e.swap[0].pid, e.swap[0].slot), k2 = key(e.swap[1].pid, e.swap[1].slot); jobs.push({ src:k1, dst:k2, slow:true }); jobs.push({ src:k2, dst:k1, slow:true }); }
       if (e.move) jobs.push({ src: key(e.move.from.pid, e.move.from.slot), dst: key(e.move.to.pid, e.move.to.slot), card: e.snapMiss && e.reveal ? e.reveal.card : null, slow:true });
       if (e.snapHit && e.reveal) jobs.push({ src: key(e.reveal.pid, e.reveal.slot), dst:'discard', card: e.reveal.card, slow:true });
@@ -1603,8 +1604,9 @@ function runJobs(jobs, before){
       'transform:translate(' + (fr.left - tr.left) + 'px,' + (fr.top - tr.top) + 'px) scale(' + sx + ');';
     var dur = j.slow ? 650 : 420;
     ui.hide[hk] = (ui.hide[hk] || 0) + 1; applyHidden();
+    if (j.hold) document.body.appendChild(g); // 出発を待つ間も、元の場所に見せておく
     setTimeout(function(){
-      document.body.appendChild(g);
+      if (!j.hold) document.body.appendChild(g);
       g.getBoundingClientRect();
       g.style.transition = 'transform ' + dur + 'ms cubic-bezier(.3,.7,.2,1)';
       g.style.transform = 'translate(0,0) scale(1) rotate(0deg)';
@@ -1692,8 +1694,11 @@ function drawLinks(){
     var x2 = rb.left + rb.width/2 + scrollX, y2 = rb.top + rb.height/2 + scrollY;
     // 端点をカードの縁まで短くする
     var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
-    var ca = l.kind === 'toss' ? 0 : Math.min(ra.width, ra.height) * 0.45, cb = Math.min(rb.width, rb.height) * 0.45;
+    var ca = l.ka === 'drawn' ? 0 : Math.min(ra.width, ra.height) * 0.45, cb = Math.min(rb.width, rb.height) * 0.45;
     var pts = [[x1 + dx/len*ca, y1 + dy/len*ca], [x2 - dx/len*cb, y2 - dy/len*cb]];
+    // 同じカードに入る矢印と出る矢印が重ならないように、左右に少しずらす
+    if (l.kind === 'drawIn') pts[1][0] += 8;
+    if (l.kind === 'draw') pts[0][0] -= 8;
     var pa = ea.closest('.opp'), pb = eb.closest('.opp');
     if (pa && pb && pa !== pb) pts = elbow(ea, eb, pa, pb, li); // 相手同士は近すぎるので、回り込む折れ線にする
     for (var n = 1; n < pts.length; n++) segs.push([pts[n-1][0], pts[n-1][1], pts[n][0], pts[n][1]]);
@@ -1703,7 +1708,7 @@ function drawLinks(){
     line.setAttribute('stroke', '#c77dff'); line.setAttribute('stroke-width', '4'); line.setAttribute('stroke-linecap', 'round');
     line.setAttribute('stroke-dasharray', '8 6');
     line.setAttribute('marker-end', 'url(#arr)');
-    if (l.kind !== 'move' && l.kind !== 'toss') line.setAttribute('marker-start', 'url(#arr)');
+    if (l.kind === 'swap') line.setAttribute('marker-start', 'url(#arr)');
     svg.appendChild(line);
   });
   document.body.appendChild(svg);
@@ -2133,6 +2138,7 @@ function markLinked(el, k){
     var end = l.ka === k ? 'a' : l.kb === k ? 'b' : null;
     if (!end) return;
     el.classList.add('linked'); el.style.visibility = '';
+    if (l.kind === 'drawIn') return; // 「新」の印は、捨て場への矢印のほうで付ける
     var label = l.kind === 'move' ? (end === 'a' ? '出' : '入') : l.kind === 'draw' ? (end === 'a' ? '新' : '捨') : '⇄';
     el.appendChild(h('span', { class:'lbadge', text: label }));
   });
@@ -2150,7 +2156,7 @@ function shortName(id){
 }
 function playerBadges(p){
   var out = [];
-  if (view.turn && view.turn.pid === p.id) out.push(h('span', { class:'badge', text:'番' }));
+  if (view.turn && view.turn.pid === p.id) out.push(h('span', { class:'badge', text:'プレイ中' }));
   if (view.caboBy === p.id) out.push(h('span', { class:'badge cabo', text:'CABO' }));
   if (isCpu(p.id)) out.push(h('span', { class:'badge cpu', text:'CPU' }));
   if (!p.connected) out.push(h('span', { class:'badge off', text:'切断' }));
@@ -2232,7 +2238,7 @@ function renderGame(){
     h('div', { class:'pile' }, renderDiscard(), h('span', { text:'捨て場' }))
   ];
   // 引いたカードの場所は、カードがないときも点線で残す
-  var tossed = ui.links.some(function(l){ return l.kind === 'toss'; });
+  var tossed = ui.links.some(function(l){ return l.ka === 'drawn'; });
   var drawnEl = v.drawn ? cardFace(v.drawn, 'glow') : t && t.hasDrawn && t.pid !== myId ? cardBack('') : h('div', { class:'slot empty' + (tossed ? ' from' : '') });
   drawnEl.setAttribute('data-k', 'drawn');
   center.push(h('div', { class:'pile drawn' }, drawnEl, h('span', { class: v.drawn ? 'lbl' : '', text:'引いたカード' })));
@@ -2533,10 +2539,24 @@ function renderRules(){
   );
 }
 
+// ---------- 新しい版が公開されていたら、ホーム画面にいるときだけ読み込み直す ----------
+var checkedAt = 0;
+function checkUpdate(){
+  if (role || Date.now() - checkedAt < 5000 || !/^https?:$/.test(location.protocol)) return;
+  checkedAt = Date.now();
+  fetch(location.href, { cache:'reload' }).then(function(r){
+    var m = r.ok && r.headers.get('last-modified'), at = m ? Date.parse(m) : 0;
+    if (!at || at <= Date.parse(document.lastModified) + 1000) return;
+    if (role || /INPUT/.test((document.activeElement || {}).tagName || '')) return; // 遊んでいる・入力している間はしない
+    try{ if (sessionStorage.getItem('cabo_upd') === m) return; sessionStorage.setItem('cabo_upd', m); }catch(e){ return; } // 同じ版で何度もくり返さない
+    location.reload();
+  }).catch(function(){});
+}
+window.addEventListener('pageshow', checkUpdate);
 // ---------- 画面のスリープ・復帰 ----------
 document.addEventListener('visibilitychange', function(){
   if (document.visibilityState !== 'visible') return;
-  if (role) keepAwake();
+  if (role) keepAwake(); else checkUpdate();
   if (role === 'guest' && !(hostConn && hostConn.open)){ clearTimeout(reconnectTimer); reconnectTimer = null; scheduleReconnect(100); }
   if (role === 'host' && peer && peer.disconnected && !peer.destroyed){ try{ peer.reconnect(); }catch(e){} }
 });
