@@ -119,7 +119,7 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
 .stack{position:relative}
 .stack .card + .card{position:absolute;left:0;top:0}
 .pile:not(.drawn){gap:9px}
-.deck{--step:calc(var(--cw)*.036);--side:calc(var(--cw)*.014);transform:translate(calc(var(--n)*var(--side)*-.5),calc(3px - var(--n)*var(--step)))}
+.deck{--step:calc(var(--cw)*.021);--side:calc(var(--cw)*.01);transform:translate(calc(var(--n)*var(--side)*-.5),calc(1px - var(--n)*var(--step)))}
 .stack.deck > .card,.stack.deck > .slot{position:relative}
 .stack.deck > .layer{position:absolute;left:0;top:0;transform:translate(calc(var(--i)*var(--side)),calc(var(--i)*var(--step)));box-shadow:0 0 0 .7px rgba(0,0,0,.55)}
 .stack.deck > .layer:first-child{box-shadow:0 0 0 .7px rgba(0,0,0,.55),0 4px 9px rgba(0,0,0,.45)}
@@ -2158,9 +2158,9 @@ function playerBadges(p){
   return out;
 }
 
-// 山札。残り枚数に合わせて厚みを変える（約9枚で1段、最大6段。2枚以上なら必ず重なって見える）。下の端は動かさず、減ると上の面が下がる
+// 山札。残り枚数に合わせて厚みを変える（約13枚で1段、最大4段。2枚以上なら必ず重なって見える）。下の端は動かさず、減ると上の面が下がる
 function renderDeck(n, target){
-  var L = n < 2 ? 0 : Math.min(6, 1 + Math.ceil((n - 1) / 9)), el = h('div', { class:'stack deck', 'data-k':'deck', style:'--n:' + Math.max(0, L) });
+  var L = n < 2 ? 0 : Math.min(4, Math.ceil((n - 1) / 13)), el = h('div', { class:'stack deck', 'data-k':'deck', style:'--n:' + Math.max(0, L) });
   for (var i = L; i > 0; i--) el.appendChild(h('div', { class:'card back layer', style:'--i:' + i }));
   el.appendChild(n ? cardBack('dtop') : h('div', { class:'slot empty' + (target ? ' target-empty' : '') }));
   if (n && target) el.appendChild(h('div', { class:'ring' })); // 選べる印は、山札全体を囲む
